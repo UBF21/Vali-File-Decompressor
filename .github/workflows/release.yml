@@ -1,0 +1,159 @@
+name: Release
+
+# Se ejecuta al subir un tag de versión (v0.1.0, v1.2.3-beta.1…). Compila el instalador de Windows, lo firma si hay
+# firma configurada (ver docs/FIRMA.md) y crea la release de GitHub con el instalador y su suma SHA-256.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Antes de compilar: ni secretos en el historial ni dependencias con vulnerabilidades altas.
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secretos (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Dependencias de JavaScript (pnpm audit)
+        run: pnpm audit --prod --audit-level high
+
+      - name: Dependencias de Rust (cargo audit)
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: src-tauri
+
+  windows:
+    needs: security
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: El tag debe coincidir con las versiones del proyecto
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $core = $version -replace '[-+].*$', ''
+          $package = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauri = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargo = [regex]::Match((Get-Content src-tauri/Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          Write-Host "tag=$version package.json=$package tauri.conf.json=$tauri Cargo.toml=$cargo"
+          foreach ($v in @($package, $tauri, $cargo)) {
+            if ($v -ne $version -and $v -ne $core) { throw "El tag $env:TAG no coincide con las versiones del proyecto." }
+          }
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Pruebas antes de publicar
+        run: |
+          pnpm exec tsc --noEmit
+          pnpm test
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Compilar el instalador
+        run: pnpm tauri build
+
+      - name: Localizar el instalador
+        id: installer
+        shell: pwsh
+        run: |
+          $file = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter *-setup.exe | Select-Object -First 1
+          if (-not $file) { throw "No se generó el instalador." }
+          "path=$($file.FullName)" >> $env:GITHUB_OUTPUT
+          "name=$($file.Name)" >> $env:GITHUB_OUTPUT
+
+      - name: Subir el instalador sin firmar
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador-sin-firmar
+          path: ${{ steps.installer.outputs.path }}
+          if-no-files-found: error
+
+      # Solo se ejecuta si el proyecto ya tiene firma de SignPath (variables del repositorio).
+      - name: Firmar con SignPath
+        id: signed
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      # Lista de componentes (SBOM, CycloneDX) de esta versión, para poder auditar qué dependencias trae.
+      - name: Generar el SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Reunir archivos de la release
+        id: assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item sbom.cdx.json release/sbom.cdx.json
+          $signed = Get-ChildItem signed -Filter *.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          $source = if ($signed) { $signed.FullName } else { "${{ steps.installer.outputs.path }}" }
+          Copy-Item $source "release/${{ steps.installer.outputs.name }}"
+          $hash = (Get-FileHash "release/${{ steps.installer.outputs.name }}" -Algorithm SHA256).Hash.ToLower()
+          "$hash  ${{ steps.installer.outputs.name }}" | Out-File release/SHA256SUMS.txt -Encoding ascii
+          "signed=$([bool]$signed)" >> $env:GITHUB_OUTPUT
+
+      - name: Crear la release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ steps.assets.outputs.signed }}
+        run: |
+          $notes = if ($env:SIGNED -eq 'True') { "Instalador firmado con SignPath Foundation." } else { "Instalador **sin firmar**: Windows SmartScreen puede mostrar una advertencia. Verifica la suma SHA-256 de ``SHA256SUMS.txt``." }
+          $files = Get-ChildItem release | ForEach-Object { $_.FullName }
+          $ghArgs = @($env:TAG) + $files + @('--title', "Vali-File-Decompressor $env:TAG", '--generate-notes', '--notes', $notes)
+          if ($env:TAG -match '-') { $ghArgs += '--prerelease' }
+          gh release create @ghArgs

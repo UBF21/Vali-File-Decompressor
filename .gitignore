@@ -1,0 +1,14 @@
+﻿node_modules
+dist
+src-tauri/target
+src-tauri/gen
+app-icon.png
+e2e/artifacts/
+
+.claude/
+*.log
+.env*
+
+# Herramientas de asistencia local
+CLAUDE.md
+.claudeignore
