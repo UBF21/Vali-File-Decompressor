@@ -16,8 +16,12 @@ export const formatDate = (iso: string): string =>
 /** CSV con `;` como separador, el que espera Excel en configuración regional en español. */
 export const toCsv = (rows: string[][]): string =>
   rows
-    .map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(";"))
+    .map((r) => r.map((c) => `"${neutralizeFormula(c).replace(/"/g, '""')}"`).join(";"))
     .join("\r\n");
+
+/** Excel ejecuta como fórmula las celdas que empiezan por = + - @ (o tabulador/retorno): los nombres de los archivos
+ *  vienen de terceros, así que se les antepone una comilla simple para que se lean como texto. */
+const neutralizeFormula = (cell: string): string => (/^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell);
 
 export const uid = (): string =>
   typeof crypto.randomUUID === "function"

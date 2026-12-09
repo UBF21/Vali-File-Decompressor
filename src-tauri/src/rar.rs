@@ -1,5 +1,5 @@
 //! Archivos WinRAR (.rar), con o sin contraseña. Solo lectura: la extracción usa la biblioteca oficial UnRAR.
-use crate::extract::{open_target_at, ExtractError, Outcome};
+use crate::extract::{open_target_at, Budget, ExtractError, Outcome};
 use crate::formats::safe_relative;
 use crate::models::Conflict;
 use std::fs;
@@ -66,7 +66,7 @@ pub fn inspect(path: &Path) -> Result<(u64, u64, bool), String> {
             let (mut entries, mut bytes, mut encrypted) = (0u64, 0u64, false);
             for h in files {
                 entries += 1;
-                bytes += h.unpacked_size;
+                bytes = bytes.saturating_add(h.unpacked_size);
                 encrypted |= h.is_encrypted();
             }
             Ok((entries, bytes, encrypted))
@@ -108,17 +108,23 @@ pub fn extract(
     let password = password.as_deref();
     let headers = list(path, password).map_err(|e| classify(e, has_password))?;
     let total = headers.iter().filter(|h| h.is_file()).count() as u64;
-    if headers.iter().any(|h| h.is_file() && h.is_encrypted()) {
+    let mut budget = Budget::for_archive(path);
+    let declared = headers.iter().filter(|h| h.is_file()).fold(0u64, |acc, h| acc.saturating_add(h.unpacked_size));
+    budget.check(headers.len() as u64, declared)?;
+    // Con una entrada cifrada ya validada, un BadData posterior son datos dañados, no una clave incorrecta.
+    let key_verified = headers.iter().any(|h| h.is_file() && h.is_encrypted());
+    if key_verified {
         validate_password(path, password.ok_or(ExtractError::NeedsPassword)?)?;
     }
+    let guess_wrong_password = has_password && !key_verified;
 
     fs::create_dir_all(out_dir)?;
     on_progress(0, total);
 
     let (mut files, mut skipped, mut seen) = (0u64, 0u64, 0u64);
-    let mut archive = open(path, password).open_for_processing().map_err(|e| classify(e, has_password))?;
+    let mut archive = open(path, password).open_for_processing().map_err(|e| classify(e, guess_wrong_password))?;
     // La cancelación se atiende entre entradas: la biblioteca extrae cada archivo de una sola vez.
-    while let Some(header) = archive.read_header().map_err(|e| classify(e, has_password))? {
+    while let Some(header) = archive.read_header().map_err(|e| classify(e, guess_wrong_password))? {
         if cancel.load(Ordering::Relaxed) {
             return Err(ExtractError::Cancelled);
         }
@@ -131,7 +137,7 @@ pub fn extract(
                 seen += 1;
                 on_progress(seen, total);
             }
-            archive = header.skip().map_err(|e| classify(e, has_password))?;
+            archive = header.skip().map_err(|e| classify(e, guess_wrong_password))?;
             continue;
         };
         let target = out_dir.join(relative);
@@ -139,8 +145,11 @@ pub fn extract(
         if !is_file {
             if entry.is_directory() {
                 fs::create_dir_all(&target)?;
+            } else {
+                // Enlaces simbólicos y otras entradas especiales: no se crean, y se cuentan como omitidas.
+                skipped += 1;
             }
-            archive = header.skip().map_err(|e| classify(e, has_password))?;
+            archive = header.skip().map_err(|e| classify(e, guess_wrong_password))?;
             continue;
         }
         if let Some(parent) = target.parent() {
@@ -150,12 +159,27 @@ pub fn extract(
             Some((placeholder, chosen)) => {
                 // Se reserva el nombre con la política de conflictos y UnRAR escribe el contenido encima.
                 drop(placeholder);
-                files += 1;
-                header.extract_to(&chosen).map_err(|e| classify(e, has_password))?
+                match header.extract_to(&chosen) {
+                    Ok(next) => {
+                        files += 1;
+                        // La biblioteca extrae cada archivo de una vez: se contabiliza lo escrito de verdad.
+                        let written = fs::metadata(&chosen)?.len();
+                        if let Err(e) = budget.add(written) {
+                            let _ = fs::remove_file(&chosen);
+                            return Err(e);
+                        }
+                        next
+                    }
+                    Err(e) => {
+                        // Sin esto quedaría el archivo vacío reservado, que «Omitir» respetaría para siempre.
+                        let _ = fs::remove_file(&chosen);
+                        return Err(classify(e, guess_wrong_password));
+                    }
+                }
             }
             None => {
                 skipped += 1;
-                header.skip().map_err(|e| classify(e, has_password))?
+                header.skip().map_err(|e| classify(e, guess_wrong_password))?
             }
         };
         seen += 1;

@@ -32,6 +32,14 @@ describe("toCsv", () => {
   it("conserva separadores y saltos de línea dentro de una celda", () => {
     expect(toCsv([["a;b\nc"]])).toBe('"a;b\nc"');
   });
+
+  it.each(["=SUMA(A1)", "+1+1", "-2+3", "@cmd", "\t=1", "\r=1"])("neutraliza la fórmula %j", (cell) => {
+    expect(toCsv([[cell]])).toBe(`"'${cell}"`);
+  });
+
+  it("no toca los textos normales ni los números", () => {
+    expect(toCsv([["ACME_2026.zip", "12", "a=b"]])).toBe('"ACME_2026.zip";"12";"a=b"');
+  });
 });
 
 describe("plural", () => {

@@ -172,11 +172,13 @@ export async function installMock() {
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
       switch (cmd) {
-        case "load_store":
-          if (a.name === "settings") return { destination: "C:\\Documentos\\Descomprimidos", profileId: "demo" };
-          if (a.name === "profiles") return [DEMO_PROFILE, ...MORE_PROFILES];
-          if (a.name === "history") return DEMO_HISTORY;
-          return null;
+        case "load_store": {
+          const stored = (data: unknown) => ({ data, notice: null });
+          if (a.name === "settings") return stored({ destination: "C:\\Documentos\\Descomprimidos", profileId: "demo" });
+          if (a.name === "profiles") return stored([DEMO_PROFILE, ...MORE_PROFILES]);
+          if (a.name === "history") return stored(DEMO_HISTORY);
+          return stored(null);
+        }
         case "expand_paths":
           // Una carpeta se expande a los zips que contiene, como hace el motor real.
           return (a.paths as string[]).flatMap((p) => (/\.zip$/i.test(p) ? [p] : DEMO_ZIPS.map((z) => `${p}\\${z.name}`)));

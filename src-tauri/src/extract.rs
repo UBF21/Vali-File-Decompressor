@@ -35,6 +35,51 @@ pub struct Outcome {
     pub skipped: u64,
 }
 
+/// Límites por archivo comprimido contra las «bombas de compresión»: un archivo diminuto que al abrirse llena el disco
+/// o la memoria. Se aplican a lo que declara el archivo (antes de escribir nada) y a lo que realmente se escribe,
+/// porque las cabeceras pueden mentir.
+pub const MAX_ENTRIES: u64 = 1_000_000;
+pub const MAX_TOTAL_BYTES: u64 = 100 << 30;
+/// Por debajo de este tamaño no se mira la proporción: los archivos pequeños muy compresibles son normales.
+const RATIO_FLOOR_BYTES: u64 = 1 << 30;
+const MAX_RATIO: u64 = 1_500;
+
+pub struct Budget {
+    archive_bytes: u64,
+    written: u64,
+}
+
+fn bomb(why: &str) -> ExtractError {
+    ExtractError::Other(format!("Posible bomba de compresión ({why}): extracción detenida"))
+}
+
+impl Budget {
+    pub fn for_archive(path: &Path) -> Self {
+        let archive_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0).max(1);
+        Budget { archive_bytes, written: 0 }
+    }
+
+    /// Comprueba las cifras declaradas por el archivo: número de entradas y bytes totales sin comprimir.
+    pub fn check(&self, entries: u64, bytes: u64) -> Result<(), ExtractError> {
+        if entries > MAX_ENTRIES {
+            return Err(bomb("demasiadas entradas"));
+        }
+        if bytes > MAX_TOTAL_BYTES {
+            return Err(bomb("el contenido supera los 100 GiB"));
+        }
+        if bytes > RATIO_FLOOR_BYTES && bytes / self.archive_bytes > MAX_RATIO {
+            return Err(bomb("proporción de compresión desmesurada"));
+        }
+        Ok(())
+    }
+
+    /// Anota bytes realmente escritos y corta al pasar el límite.
+    pub fn add(&mut self, bytes: u64) -> Result<(), ExtractError> {
+        self.written = self.written.saturating_add(bytes);
+        self.check(0, self.written)
+    }
+}
+
 /// Lee solo el índice del zip: sin descomprimir nada.
 pub fn inspect(path: &str, cfg: &JobConfig) -> PreviewRow {
     let p = Path::new(path);
@@ -98,7 +143,7 @@ fn inspect_zip(p: &Path, row: &mut PreviewRow) {
                     continue;
                 }
                 row.entries += 1;
-                row.uncompressed_bytes += f.size();
+                row.uncompressed_bytes = row.uncompressed_bytes.saturating_add(f.size());
                 row.encrypted |= f.encrypted();
             }
             Err(e) => {
@@ -109,13 +154,8 @@ fn inspect_zip(p: &Path, row: &mut PreviewRow) {
     }
 }
 
-/// Abre el archivo destino aplicando la política de conflictos.
-/// `None` significa que se omite porque ya existe.
-pub(crate) fn open_target(path: &Path, conflict: Conflict) -> io::Result<Option<File>> {
-    Ok(open_target_at(path, conflict)?.map(|(f, _)| f))
-}
-
-/// Igual que `open_target`, pero informa la ruta realmente creada (puede llevar « (1)» al renombrar).
+/// Abre el archivo destino aplicando la política de conflictos e informa la ruta realmente creada (puede llevar
+/// « (1)» al renombrar). `None` significa que se omite porque ya existe.
 pub(crate) fn open_target_at(path: &Path, conflict: Conflict) -> io::Result<Option<(File, PathBuf)>> {
     let create_new = |p: &Path| OpenOptions::new().write(true).create_new(true).open(p);
     match conflict {
@@ -156,9 +196,12 @@ pub(crate) fn open_target_at(path: &Path, conflict: Conflict) -> io::Result<Opti
     }
 }
 
+/// Copia con cancelación y con tope de bytes. Un fallo al leer el archivo comprimido (datos dañados, CRC) se distingue
+/// de un fallo al escribir en el disco.
 pub(crate) fn copy_cancellable(
     src: &mut impl Read,
     dst: &mut impl Write,
+    budget: &mut Budget,
     cancel: &AtomicBool,
 ) -> Result<(), ExtractError> {
     let mut buf = [0u8; 64 * 1024];
@@ -166,11 +209,54 @@ pub(crate) fn copy_cancellable(
         if cancel.load(Ordering::Relaxed) {
             return Err(ExtractError::Cancelled);
         }
-        let n = src.read(&mut buf)?;
+        let n = src
+            .read(&mut buf)
+            .map_err(|e| ExtractError::Other(format!("Error de lectura del archivo comprimido: {e}")))?;
         if n == 0 {
             return Ok(());
         }
+        budget.add(n as u64)?;
         dst.write_all(&buf[..n])?;
+    }
+}
+
+/// Escribe una entrada en `target` según la política de conflictos. Devuelve `false` si se omitió. Si la copia falla o
+/// se cancela, borra el archivo a medias para no dejar contenido truncado que un reintento tomaría por válido.
+pub(crate) fn write_entry(
+    target: &Path,
+    conflict: Conflict,
+    src: &mut impl Read,
+    budget: &mut Budget,
+    cancel: &AtomicBool,
+) -> Result<bool, ExtractError> {
+    let Some((file, created)) = open_target_at(target, conflict)? else {
+        return Ok(false);
+    };
+    let mut writer = BufWriter::new(file);
+    let result = copy_cancellable(src, &mut writer, budget, cancel)
+        .and_then(|()| writer.flush().map_err(ExtractError::from));
+    if result.is_err() {
+        drop(writer);
+        // Si tampoco se puede borrar, el error original ya describe el problema; no se pisa con otro.
+        let _ = fs::remove_file(&created);
+    }
+    result.map(|()| true)
+}
+
+/// Lee entera una entrada cifrada: con ZipCrypto la cabecera solo verifica 1 byte, así que una clave incorrecta se
+/// descubre al descomprimir o al comprobar el CRC. Datos inválidos ⇒ contraseña incorrecta, antes de escribir nada.
+fn verify_decrypts(entry: &mut impl Read, budget: &mut Budget, cancel: &AtomicBool) -> Result<(), ExtractError> {
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExtractError::Cancelled);
+        }
+        match entry.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => budget.add(n as u64)?,
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(ExtractError::WrongPassword),
+            Err(e) => return Err(ExtractError::Other(format!("Error de lectura del archivo comprimido: {e}"))),
+        }
     }
 }
 
@@ -202,20 +288,25 @@ fn extract_zip(
     let mut archive = ZipArchive::new(file).map_err(zip_error)?;
 
     // Fase 1: contar archivos y validar la contraseña antes de escribir nada.
+    let mut budget = Budget::for_archive(zip_path);
     let mut total = 0u64;
+    let mut declared = 0u64;
     let mut first_encrypted: Option<usize> = None;
     for i in 0..archive.len() {
         let f = archive.by_index_raw(i).map_err(zip_error)?;
         if !f.is_dir() {
             total += 1;
+            declared = declared.saturating_add(f.size());
         }
         if f.encrypted() && first_encrypted.is_none() {
             first_encrypted = Some(i);
         }
     }
+    budget.check(archive.len() as u64, declared)?;
     if let Some(i) = first_encrypted {
-        let pw = password.ok_or(ExtractError::NeedsPassword)?;
-        archive.by_index_decrypt(i, pw.as_bytes()).map_err(zip_error)?;
+        let key = password.ok_or(ExtractError::NeedsPassword)?;
+        let mut entry = archive.by_index_decrypt(i, key.as_bytes()).map_err(zip_error)?;
+        verify_decrypts(&mut entry, &mut Budget::for_archive(zip_path), cancel)?;
     }
 
     fs::create_dir_all(out_dir)?;
@@ -252,14 +343,10 @@ fn extract_zip(
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        match open_target(&target, conflict)? {
-            Some(f) => {
-                let mut writer = BufWriter::new(f);
-                copy_cancellable(&mut entry, &mut writer, cancel)?;
-                writer.flush()?;
-                files += 1;
-            }
-            None => skipped += 1,
+        if write_entry(&target, conflict, &mut entry, &mut budget, cancel)? {
+            files += 1;
+        } else {
+            skipped += 1;
         }
         seen += 1;
         on_progress(seen, total);
@@ -468,5 +555,103 @@ mod tests {
         let moved = fs::read_dir(dir.path().join("procesados")).expect("dir").count();
         assert_eq!(moved, 2);
         assert!(!first.exists());
+    }
+
+    /// Fuente que entrega unos bytes y luego falla, como un archivo comprimido dañado a medias.
+    struct Truncated(usize);
+
+    impl Read for Truncated {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.0 == 0 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "CRC inválido"));
+            }
+            let n = self.0.min(buf.len());
+            buf[..n].fill(b'x');
+            self.0 -= n;
+            Ok(n)
+        }
+    }
+
+    fn budget_for(dir: &Path, archive_len: usize) -> Budget {
+        let archive = dir.join("a.bin");
+        fs::write(&archive, vec![0u8; archive_len]).expect("archivo");
+        Budget::for_archive(&archive)
+    }
+
+    #[test]
+    fn budget_rejects_too_many_entries_or_bytes() {
+        let dir = TempDir::new().expect("tmp");
+        let budget = budget_for(dir.path(), 1_000_000);
+        assert!(budget.check(MAX_ENTRIES, 10).is_ok());
+        assert!(budget.check(MAX_ENTRIES + 1, 10).is_err());
+        assert!(budget.check(1, MAX_TOTAL_BYTES + 1).is_err());
+    }
+
+    #[test]
+    fn budget_flags_absurd_ratio_only_beyond_the_floor() {
+        let dir = TempDir::new().expect("tmp");
+        let budget = budget_for(dir.path(), 1_000);
+        // Muy comprimible pero pequeño: normal (p. ej. 50 MB de ceros en 1 KB).
+        assert!(budget.check(1, 50 << 20).is_ok());
+        // Más de 1 GiB desde 1 KB: bomba.
+        assert!(budget.check(1, 2 << 30).is_err());
+        // Mismo tamaño desde un archivo grande y razonable: no es bomba.
+        let big = budget_for(dir.path(), 5 << 20);
+        assert!(big.check(1, 2 << 30).is_ok());
+    }
+
+    #[test]
+    fn budget_counts_what_is_really_written_not_what_is_declared() {
+        let dir = TempDir::new().expect("tmp");
+        let mut budget = budget_for(dir.path(), 1_000);
+        assert!(budget.add(1 << 20).is_ok());
+        assert!(budget.add(2 << 30).is_err(), "los bytes reales pasan el límite aunque la cabecera diga poco");
+    }
+
+    #[test]
+    fn budget_does_not_overflow_on_hostile_sizes() {
+        let dir = TempDir::new().expect("tmp");
+        let mut budget = budget_for(dir.path(), 1_000);
+        assert!(budget.add(u64::MAX).is_err());
+        assert!(budget.add(u64::MAX).is_err());
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_no_partial_file() {
+        let dir = TempDir::new().expect("tmp");
+        let target = dir.path().join("a.txt");
+        let mut budget = budget_for(dir.path(), 1_000);
+        let cancel = AtomicBool::new(false);
+
+        let result = write_entry(&target, Conflict::Rename, &mut Truncated(100), &mut budget, &cancel);
+        assert!(matches!(result, Err(ExtractError::Other(m)) if m.contains("Error de lectura")));
+        assert!(!target.exists(), "no debe quedar el archivo truncado");
+    }
+
+    #[test]
+    fn a_cancelled_copy_leaves_no_partial_file() {
+        let dir = TempDir::new().expect("tmp");
+        let target = dir.path().join("a.txt");
+        let mut budget = budget_for(dir.path(), 1_000);
+        let cancel = AtomicBool::new(true);
+
+        let result = write_entry(&target, Conflict::Rename, &mut Truncated(100), &mut budget, &cancel);
+        assert!(matches!(result, Err(ExtractError::Cancelled)));
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn a_retry_after_a_failure_does_not_create_numbered_duplicates() {
+        let dir = TempDir::new().expect("tmp");
+        let target = dir.path().join("a.txt");
+        let cancel = AtomicBool::new(false);
+        let mut budget = budget_for(dir.path(), 1_000);
+        let _ = write_entry(&target, Conflict::Rename, &mut Truncated(10), &mut budget, &cancel);
+
+        let mut again = budget_for(dir.path(), 1_000);
+        let done = write_entry(&target, Conflict::Rename, &mut io::Cursor::new(b"ok".to_vec()), &mut again, &cancel);
+        assert!(matches!(done, Ok(true)));
+        assert_eq!(fs::read(&target).expect("leer"), b"ok");
+        assert!(!dir.path().join("a (1).txt").exists());
     }
 }

@@ -12,3 +12,4 @@ e2e/artifacts/
 # Herramientas de asistencia local
 CLAUDE.md
 .claudeignore
+.claude/review-ok/

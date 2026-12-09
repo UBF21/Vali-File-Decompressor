@@ -60,6 +60,28 @@ fn cancelled_result(path: &str) -> ItemResult {
     }
 }
 
+/// Resultado de un lote que terminó por un fallo interno inesperado (un panic): no se sabe qué quedó hecho, así que
+/// cada archivo se marca con error y se indica revisar la carpeta de destino, en vez de dejar la interfaz esperando.
+pub fn aborted(request: &ExtractRequest) -> Finished {
+    let message = "Error interno inesperado durante el lote. Revisa la carpeta de destino antes de reintentar.";
+    Finished {
+        batch_root: naming::batch_root(&request.config).to_string_lossy().into_owned(),
+        cancelled: false,
+        results: request
+            .items
+            .iter()
+            .map(|item| ItemResult {
+                path: item.clone(),
+                status: "error",
+                files: 0,
+                skipped: 0,
+                message: Some(message.into()),
+                out_dir: None,
+            })
+            .collect(),
+    }
+}
+
 /// Procesa los zips en orden. `emit` recibe el avance; el resultado final incluye cada zip.
 pub fn run_batch(
     request: &ExtractRequest,

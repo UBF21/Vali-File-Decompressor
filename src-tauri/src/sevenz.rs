@@ -1,10 +1,10 @@
 //! Archivos 7-Zip (.7z), con o sin contraseña (cifrado AES-256, también de los nombres).
-use crate::extract::{copy_cancellable, open_target, ExtractError, Outcome};
+use crate::extract::{write_entry, Budget, ExtractError, Outcome, MAX_TOTAL_BYTES};
 use crate::formats::safe_relative;
 use crate::models::Conflict;
 use sevenz_rust2::{ArchiveReader, EntryDecision, Error as SzError, Password};
 use std::fs::{self};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -44,7 +44,7 @@ pub fn inspect(path: &Path) -> Result<(u64, u64, bool), String> {
             continue;
         }
         entries += 1;
-        bytes += f.size();
+        bytes = bytes.saturating_add(f.size());
         encrypted |= archive.is_file_encrypted(i);
     }
     Ok((entries, bytes, encrypted))
@@ -58,13 +58,15 @@ fn validate_password(path: &Path, password: &str, target: &str) -> Result<(), Ex
         if entry.name != target {
             return Ok(EntryDecision::Continue);
         }
-        io::copy(data, &mut io::sink()).map_err(SzError::MaybeBadPassword)?;
+        // Con una clave incorrecta, LZMA/AES produce datos inválidos y la lectura falla: eso es lo que se detecta aquí.
+        io::copy(&mut data.take(MAX_TOTAL_BYTES), &mut io::sink()).map_err(SzError::MaybeBadPassword)?;
         verified = true;
         Ok(EntryDecision::Stop)
     });
     match result {
         Ok(()) if verified => Ok(()),
-        _ => Err(ExtractError::WrongPassword),
+        Ok(()) => Err(ExtractError::Other("7z dañado o no válido (no se encontró la entrada cifrada)".into())),
+        Err(e) => Err(classify(e, true)),
     }
 }
 
@@ -79,9 +81,13 @@ pub fn extract(
     let has_password = password.is_some();
     let mut reader = ArchiveReader::open(path, password_of(password)).map_err(|e| classify(e, has_password))?;
 
+    let mut budget = Budget::for_archive(path);
     let (total, first_encrypted) = {
         let archive = reader.archive();
-        let total = archive.files.iter().filter(|f| !f.is_directory && !f.is_anti_item).count() as u64;
+        let streams = || archive.files.iter().filter(|f| !f.is_directory && !f.is_anti_item);
+        let total = streams().count() as u64;
+        let declared = streams().fold(0u64, |acc, f| acc.saturating_add(f.size()));
+        budget.check(archive.files.len() as u64, declared)?;
         let first = archive
             .files
             .iter()
@@ -126,14 +132,10 @@ pub fn extract(
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
-            match open_target(&target, conflict)? {
-                Some(f) => {
-                    let mut writer = BufWriter::new(f);
-                    copy_cancellable(&mut data, &mut writer, cancel)?;
-                    writer.flush()?;
-                    files += 1;
-                }
-                None => skipped += 1,
+            if write_entry(&target, conflict, &mut data, &mut budget, cancel)? {
+                files += 1;
+            } else {
+                skipped += 1;
             }
             seen += 1;
             on_progress(seen, total);

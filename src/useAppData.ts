@@ -87,5 +87,6 @@ export function useAppData() {
     recordFinished,
     ready: settingsStore.ready && profilesStore.ready && historyStore.ready,
     error: settingsStore.error ?? profilesStore.error ?? historyStore.error,
+    notice: settingsStore.notice ?? profilesStore.notice ?? historyStore.notice,
   };
 }

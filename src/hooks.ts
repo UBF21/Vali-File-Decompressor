@@ -17,19 +17,27 @@ export function useStore<T>(name: StoreName, initial: T) {
   const [value, setValue] = useState<T>(initial);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Si la lectura falló no se sabe qué hay en disco: no se guarda nada encima hasta reiniciar.
+  const loadFailed = useRef(false);
 
   useEffect(() => {
     let alive = true;
     api
       .loadStore<T>(name)
-      .then((stored) => {
+      .then(({ data, notice: moved }) => {
         if (!alive) return;
-        if (stored !== null) {
-          ref.current = stored;
-          setValue(stored);
+        if (data !== null) {
+          ref.current = data;
+          setValue(data);
         }
+        setNotice(moved);
       })
-      .catch((e) => alive && setError(String(e)))
+      .catch((e) => {
+        if (!alive) return;
+        loadFailed.current = true;
+        setError(String(e));
+      })
       .finally(() => alive && setReady(true));
     return () => {
       alive = false;
@@ -41,12 +49,16 @@ export function useStore<T>(name: StoreName, initial: T) {
       const v = typeof next === "function" ? (next as (p: T) => T)(ref.current) : next;
       ref.current = v;
       setValue(v);
+      if (loadFailed.current) {
+        setError(`No se guardaron los cambios de ${name}: no se pudo leer el archivo existente y no se sobrescribe. Reinicia la aplicación.`);
+        return;
+      }
       api.saveStore(name, v).catch((e) => setError(`No se pudo guardar ${name}: ${e}`));
     },
     [name],
   );
 
-  return { value, set, ready, error };
+  return { value, set, ready, error, notice };
 }
 
 export type Phase = "idle" | "running" | "finished";

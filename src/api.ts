@@ -4,9 +4,15 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { Finished, JobConfig, LabelTest, PreviewRow, Progress, Rule, SampleSet } from "./types";
 
+/** Lo que devuelve la carga de un almacén: los datos y, si se apartó un archivo dañado, el aviso para el usuario. */
+export interface LoadedStore<T> {
+  data: T | null;
+  notice: string | null;
+}
+
 export const api = {
   loadStore: <T>(name: "history" | "profiles" | "settings") =>
-    invoke<T | null>("load_store", { name }),
+    invoke<LoadedStore<T>>("load_store", { name }),
   saveStore: (name: "history" | "profiles" | "settings", data: unknown) =>
     invoke<void>("save_store", { name, data }),
   validatePattern: (pattern: string) => invoke<void>("validate_pattern", { pattern }),

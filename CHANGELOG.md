@@ -20,7 +20,25 @@ Primera versión.
 - Copia de los datos de versiones anteriores al primer arranque.
 - Pruebas: unitarias, de integración, de interfaz real y con WinRAR real.
 
+### Seguridad
+- Protección contra bombas de compresión en `.zip`, `.7z` y `.rar`: se corta la extracción si el archivo declara o escribe
+  más de 100 GiB, más de un millón de entradas, o una proporción de compresión desmesurada (más de 1 GiB con una
+  relación superior a 1500:1). Los límites se comprueban sobre lo declarado y sobre lo realmente escrito.
+- «Abrir carpeta» solo abre carpetas (antes podía lanzar cualquier archivo) y el reporte solo se guarda como `.csv`.
+- Los reportes CSV neutralizan las celdas que Excel interpretaría como fórmulas (`=`, `+`, `-`, `@`).
+- Política de contenido más estricta: `object-src`, `base-uri` y `form-action` en `none`.
+
 ### Corregido
+- Un fallo interno durante un lote ya no deja la aplicación bloqueada con «Ya hay una extracción en curso».
+- Un archivo de datos dañado (historial, perfiles, ajustes) ya no se sobrescribe: se conserva una copia
+  `*.corrupt-<fecha>.json` y la aplicación avisa. Los errores de lectura y de guardado ahora se muestran.
+- Los datos se guardan de forma atómica y la migración desde versiones anteriores ya no puede dejar un archivo truncado.
+- Una contraseña incorrecta en un `.zip` con ZipCrypto se detecta antes de escribir, y en `.7z` los errores de lectura
+  ya no se presentan como «contraseña incorrecta».
+- Si una extracción falla o se cancela a mitad de un archivo, se borra el archivo a medias (antes quedaba truncado y un
+  reintento lo tomaba por válido o creaba un duplicado numerado). En `.rar` ya no queda un archivo vacío reservado.
+- Los enlaces simbólicos de un `.rar` se omiten y se cuentan como omitidos.
+- Los totales de bytes de la vista previa ya no pueden desbordarse con tamaños falsos.
 - Las contraseñas con acentos o `ñ` no abrían los `.rar` (UnRAR espera la página de códigos de Windows, no UTF-8).
 - La carpeta de destino de un `.7z` o `.rar` mostraba la extensión en el nombre.
 

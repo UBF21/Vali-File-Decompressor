@@ -7,10 +7,12 @@ pub mod naming;
 pub mod rar;
 pub mod sample;
 pub mod sevenz;
+pub mod store;
 
 use models::{ExtractRequest, JobConfig, PreviewRow, Progress, Rule};
 use serde_json::Value;
 use std::fs;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -24,37 +26,30 @@ struct Runner {
 
 const STORES: [&str; 3] = ["history", "profiles", "settings"];
 
-fn store_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+/// Carpeta de datos de la aplicación, tras traer (si hace falta) los almacenes del identificador anterior.
+fn store_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     if !STORES.contains(&name) {
         return Err(format!("Almacén desconocido: {name}"));
     }
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // Una sola vez: trae el historial y los perfiles de la carpeta del identificador anterior.
+    // Solo copia lo que aún no existe, así que repetirlo en cada llamada no cuesta nada.
     if let Some(parent) = dir.parent() {
-        legacy::migrate(&dir, &parent.join(legacy::LEGACY_IDENTIFIER), &STORES);
+        for failure in legacy::migrate(&dir, &parent.join(legacy::LEGACY_IDENTIFIER), &STORES).failed {
+            eprintln!("no se pudo migrar un almacén anterior: {failure}");
+        }
     }
-    Ok(dir.join(format!("{name}.json")))
+    Ok(dir)
 }
 
 #[tauri::command]
-fn load_store(app: AppHandle, name: String) -> Result<Value, String> {
-    let path = store_path(&app, &name)?;
-    if !path.exists() {
-        return Ok(Value::Null);
-    }
-    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| format!("{name}.json está dañado: {e}"))
+fn load_store(app: AppHandle, name: String) -> Result<store::Loaded, String> {
+    store::load(&store_dir(&app, &name)?, &name)
 }
 
 #[tauri::command]
 fn save_store(app: AppHandle, name: String, data: Value) -> Result<(), String> {
-    let path = store_path(&app, &name)?;
-    let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    // Escribe a un temporal y renombra para no dejar el archivo a medias.
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    store::save(&store_dir(&app, &name)?, &name, &data)
 }
 
 #[tauri::command]
@@ -129,11 +124,17 @@ fn start_extract(
     }
     state.cancel.store(false, Ordering::SeqCst);
     let cancel = state.cancel.clone();
-    let running = state.running.clone();
+    let running = RunningGuard(state.running.clone());
 
     std::thread::spawn(move || {
-        let finished = batch::run_batch(&request, &cancel, &mut |p| emit_progress(&app, p));
-        running.store(false, Ordering::SeqCst);
+        // Los analizadores de formatos procesan datos hostiles: un panic no debe dejar la aplicación bloqueada ni la
+        // interfaz esperando un resultado que nunca llega.
+        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+            batch::run_batch(&request, &cancel, &mut |p| emit_progress(&app, p))
+        }));
+        let finished = outcome.unwrap_or_else(|_| batch::aborted(&request));
+        // Se libera antes de avisar: al recibir el resultado la interfaz puede lanzar otro lote enseguida.
+        drop(running);
         if let Err(e) = app.emit("extract-finished", finished) {
             eprintln!("no se pudo emitir el resultado final: {e}");
         }
@@ -141,15 +142,30 @@ fn start_extract(
     Ok(())
 }
 
-/// Guarda texto (CSV) con BOM para que Excel respete los acentos.
+/// Marca la extracción como terminada al salir del hilo, también si este acaba por un panic.
+struct RunningGuard(Arc<AtomicBool>);
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Guarda texto (CSV) con BOM para que Excel respete los acentos. Solo escribe archivos `.csv`: la ruta llega desde
+/// la interfaz y no debe poder usarse para escribir cualquier otro tipo de archivo.
 #[tauri::command]
 fn export_text(path: String, content: String) -> Result<(), String> {
+    let is_csv = Path::new(&path).extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    if !is_csv {
+        return Err("Solo se pueden exportar archivos .csv".into());
+    }
     fs::write(path, format!("\u{FEFF}{content}")).map_err(|e| e.to_string())
 }
 
+/// Abre una carpeta en el explorador. Solo carpetas: con un archivo, el sistema lo ejecutaría.
 #[tauri::command]
 fn open_path(path: String) -> Result<(), String> {
-    if !Path::new(&path).exists() {
+    if !Path::new(&path).is_dir() {
         return Err("La carpeta ya no existe".into());
     }
     let program = if cfg!(target_os = "windows") {
