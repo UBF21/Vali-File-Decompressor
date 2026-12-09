@@ -15,7 +15,7 @@ use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Once, PoisonError};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
@@ -26,6 +26,10 @@ struct Runner {
 
 const STORES: [&str; 3] = ["history", "profiles", "settings"];
 
+static MIGRATION: Once = Once::new();
+/// Aviso de una migración fallida, pendiente de mostrarse una sola vez junto con la primera carga.
+static MIGRATION_NOTICE: Mutex<Option<String>> = Mutex::new(None);
+
 /// Carpeta de datos de la aplicación, tras traer (si hace falta) los almacenes del identificador anterior.
 fn store_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     if !STORES.contains(&name) {
@@ -33,18 +37,30 @@ fn store_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     }
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // Solo copia lo que aún no existe, así que repetirlo en cada llamada no cuesta nada.
-    if let Some(parent) = dir.parent() {
-        for failure in legacy::migrate(&dir, &parent.join(legacy::LEGACY_IDENTIFIER), &STORES).failed {
-            eprintln!("no se pudo migrar un almacén anterior: {failure}");
+    // Una vez por arranque: trae los datos de la carpeta del identificador anterior. Si algo falla se avisa al usuario
+    // (con la primera carga) y se reintenta en el siguiente arranque.
+    MIGRATION.call_once(|| {
+        let Some(parent) = dir.parent() else { return };
+        let report = legacy::migrate(&dir, &parent.join(legacy::LEGACY_IDENTIFIER), &STORES);
+        if !report.failed.is_empty() {
+            let notice = format!("No se pudieron traer datos de la versión anterior: {}.", report.failed.join("; "));
+            *MIGRATION_NOTICE.lock().unwrap_or_else(PoisonError::into_inner) = Some(notice);
         }
-    }
+    });
     Ok(dir)
 }
 
 #[tauri::command]
 fn load_store(app: AppHandle, name: String) -> Result<store::Loaded, String> {
-    store::load(&store_dir(&app, &name)?, &name)
+    let mut loaded = store::load(&store_dir(&app, &name)?, &name)?;
+    let migration = MIGRATION_NOTICE.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(extra) = migration {
+        loaded.notice = Some(match loaded.notice {
+            Some(own) => format!("{own}\n{extra}"),
+            None => extra,
+        });
+    }
+    Ok(loaded)
 }
 
 #[tauri::command]
@@ -165,7 +181,9 @@ fn export_text(path: String, content: String) -> Result<(), String> {
 /// Abre una carpeta en el explorador. Solo carpetas: con un archivo, el sistema lo ejecutaría.
 #[tauri::command]
 fn open_path(path: String) -> Result<(), String> {
-    if !Path::new(&path).is_dir() {
+    let folder = Path::new(&path);
+    // Una ruta relativa podría leerse como opción del programa que la abre.
+    if !folder.is_absolute() || !folder.is_dir() {
         return Err("La carpeta ya no existe".into());
     }
     let program = if cfg!(target_os = "windows") {

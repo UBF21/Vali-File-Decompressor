@@ -109,9 +109,9 @@ nueva.
 - Sin acceso a red: la política de contenido de la ventana solo permite el canal interno de la aplicación.
 - Protección contra *zip-slip* en los tres formatos.
 - Una contraseña incorrecta se detecta **antes** de escribir en disco.
-- Límites contra bombas de compresión: se corta la extracción si un archivo supera los 100 GiB, el millón de entradas o
-  una proporción de compresión desmesurada (más de 1 GiB con relación superior a 1500:1). Un archivo legítimo que los
-  supere, como una imagen de disco casi vacía, no se extraerá con esta versión.
+- Límites contra bombas de compresión: se corta la extracción si un archivo comprimido supera los 100 GiB o el millón de
+  entradas. En `.zip` también se corta con una proporción de compresión imposible en un archivo normal (más de 1 GiB con
+  relación superior a 1500:1). Un archivo legítimo que supere los topes absolutos no se extraerá con esta versión.
 - Los originales jamás se eliminan.
 
 ## Limitaciones conocidas

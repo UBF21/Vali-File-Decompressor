@@ -31,7 +31,14 @@ pub fn load(dir: &Path, name: &str) -> Result<Loaded, String> {
         Ok(data) => Ok(Loaded { data, notice: None }),
         Err(parse_error) => {
             let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let aside = dir.join(format!("{name}.corrupt-{stamp}.json"));
+            // Con la misma fecha ya apartada, no se pisa esa copia (en Windows el renombrado sobrescribiría).
+            let aside = (0u32..)
+                .map(|n| match n {
+                    0 => dir.join(format!("{name}.corrupt-{stamp}.json")),
+                    n => dir.join(format!("{name}.corrupt-{stamp}-{n}.json")),
+                })
+                .find(|candidate| !candidate.exists())
+                .unwrap_or_else(|| dir.join(format!("{name}.corrupt-{stamp}.json")));
             fs::rename(&path, &aside).map_err(|e| {
                 format!("{name}.json está dañado ({parse_error}) y no se pudo apartar para conservarlo: {e}")
             })?;
@@ -108,6 +115,21 @@ mod tests {
         assert_eq!(kept.len(), 1, "queda una copia del archivo dañado");
         assert_eq!(fs::read_to_string(kept[0].path()).unwrap(), "{ esto no es json");
         assert!(!dir.path().join("history.json").exists(), "el nombre queda libre para empezar de cero");
+    }
+
+    #[test]
+    fn setting_aside_twice_in_the_same_second_keeps_both_copies() {
+        let dir = TempDir::new().unwrap();
+        for text in ["primero {", "segundo {"] {
+            fs::write(dir.path().join("history.json"), text).unwrap();
+            load(dir.path(), "history").unwrap();
+        }
+        let kept = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("history.corrupt-"))
+            .count();
+        assert_eq!(kept, 2, "la segunda copia no pisa a la primera");
     }
 
     #[test]

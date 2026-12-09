@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { api, onFinished, onProgress } from "./api";
 import type {
   Finished,
@@ -11,13 +12,16 @@ import type {
 
 type StoreName = "history" | "profiles" | "settings";
 
+/** Los fallos de lectura o escritura de los datos no deben ser silenciosos: el usuario cree que se guardó. Se avisa en el
+ *  momento, sin pasar por estado, para que dos fallos a la vez o el mismo fallo repetido se muestren siempre. */
+const reportStoreProblem = (message: string, severity: "error" | "warning") =>
+  toast[severity](message, { duration: Infinity });
+
 /** Estado persistido en el directorio de datos de la app (JSON). */
 export function useStore<T>(name: StoreName, initial: T) {
   const ref = useRef<T>(initial);
   const [value, setValue] = useState<T>(initial);
   const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   // Si la lectura falló no se sabe qué hay en disco: no se guarda nada encima hasta reiniciar.
   const loadFailed = useRef(false);
 
@@ -26,17 +30,18 @@ export function useStore<T>(name: StoreName, initial: T) {
     api
       .loadStore<T>(name)
       .then(({ data, notice: moved }) => {
+        // El aviso se da aunque el efecto ya se haya limpiado (StrictMode en desarrollo lo ejecuta dos veces): el
+        // archivo dañado se aparta en la primera carga y la segunda ya no lo vería.
+        if (moved) reportStoreProblem(moved, "warning");
         if (!alive) return;
         if (data !== null) {
           ref.current = data;
           setValue(data);
         }
-        setNotice(moved);
       })
       .catch((e) => {
-        if (!alive) return;
         loadFailed.current = true;
-        setError(String(e));
+        reportStoreProblem(String(e), "error");
       })
       .finally(() => alive && setReady(true));
     return () => {
@@ -50,15 +55,15 @@ export function useStore<T>(name: StoreName, initial: T) {
       ref.current = v;
       setValue(v);
       if (loadFailed.current) {
-        setError(`No se guardaron los cambios de ${name}: no se pudo leer el archivo existente y no se sobrescribe. Reinicia la aplicación.`);
+        reportStoreProblem(`No se guardaron los cambios de ${name}: no se pudo leer el archivo existente y no se sobrescribe. Reinicia la aplicación.`, "error");
         return;
       }
-      api.saveStore(name, v).catch((e) => setError(`No se pudo guardar ${name}: ${e}`));
+      api.saveStore(name, v).catch((e) => reportStoreProblem(`No se pudo guardar ${name}: ${e}`, "error"));
     },
     [name],
   );
 
-  return { value, set, ready, error, notice };
+  return { value, set, ready };
 }
 
 export type Phase = "idle" | "running" | "finished";

@@ -45,7 +45,8 @@ const RATIO_FLOOR_BYTES: u64 = 1 << 30;
 const MAX_RATIO: u64 = 1_500;
 
 pub struct Budget {
-    archive_bytes: u64,
+    /// Tamaño del archivo comprimido, solo si se vigila la proporción de compresión.
+    ratio_basis: Option<u64>,
     written: u64,
 }
 
@@ -54,9 +55,17 @@ fn bomb(why: &str) -> ExtractError {
 }
 
 impl Budget {
-    pub fn for_archive(path: &Path) -> Self {
-        let archive_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0).max(1);
-        Budget { archive_bytes, written: 0 }
+    /// Solo con topes absolutos (bytes y entradas). La proporción de compresión no sirve de señal en 7z ni en RAR:
+    /// LZMA y RAR superan con creces 1500:1 en datos legítimos, como imágenes de disco casi vacías.
+    pub fn absolute() -> Self {
+        Budget { ratio_basis: None, written: 0 }
+    }
+
+    /// Además de los topes absolutos, vigila la proporción. En ZIP sí es una señal fiable: un flujo deflate no supera
+    /// ~1032:1, así que más que eso solo se alcanza con entradas que se solapan (bombas tipo «kaboom»). Si no se puede
+    /// leer el tamaño, se renuncia solo a la proporción; los topes absolutos siguen aplicando.
+    pub fn for_zip(path: &Path) -> Self {
+        Budget { ratio_basis: fs::metadata(path).ok().map(|m| m.len().max(1)), written: 0 }
     }
 
     /// Comprueba las cifras declaradas por el archivo: número de entradas y bytes totales sin comprimir.
@@ -67,8 +76,10 @@ impl Budget {
         if bytes > MAX_TOTAL_BYTES {
             return Err(bomb("el contenido supera los 100 GiB"));
         }
-        if bytes > RATIO_FLOOR_BYTES && bytes / self.archive_bytes > MAX_RATIO {
-            return Err(bomb("proporción de compresión desmesurada"));
+        if let Some(archive_bytes) = self.ratio_basis {
+            if bytes > RATIO_FLOOR_BYTES && bytes / archive_bytes > MAX_RATIO {
+                return Err(bomb("proporción de compresión desmesurada"));
+            }
         }
         Ok(())
     }
@@ -155,7 +166,8 @@ fn inspect_zip(p: &Path, row: &mut PreviewRow) {
 }
 
 /// Abre el archivo destino aplicando la política de conflictos e informa la ruta realmente creada (puede llevar
-/// « (1)» al renombrar). `None` significa que se omite porque ya existe.
+/// « (1)» al renombrar). `None` significa que se omite porque ya existe. «Reemplazar» no pasa por aquí: lo gestiona
+/// [`stage`], que no toca el archivo existente hasta que la copia termina bien.
 pub(crate) fn open_target_at(path: &Path, conflict: Conflict) -> io::Result<Option<(File, PathBuf)>> {
     let create_new = |p: &Path| OpenOptions::new().write(true).create_new(true).open(p);
     match conflict {
@@ -220,8 +232,60 @@ pub(crate) fn copy_cancellable(
     }
 }
 
+/// Archivo que se está escribiendo. Con «Reemplazar» se escribe en un temporal del mismo directorio y solo al terminar
+/// bien se pone en lugar del existente: un fallo o una cancelación a mitad no destruyen el archivo del usuario. Con las
+/// demás políticas el archivo se crea nuevo, así que descartarlo no pierde nada ajeno.
+pub(crate) struct Staged {
+    path: PathBuf,
+    target: PathBuf,
+}
+
+impl Staged {
+    /// Ruta donde hay que escribir (el temporal, si se reemplaza).
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Da por buena la escritura. El archivo debe estar ya cerrado: Windows no renombra archivos abiertos.
+    pub(crate) fn commit(self) -> io::Result<()> {
+        if self.path == self.target {
+            return Ok(());
+        }
+        fs::rename(&self.path, &self.target).inspect_err(|_| {
+            // El error del renombrado es el que importa; no se pisa con el de un borrado fallido.
+            let _ = fs::remove_file(&self.path);
+        })
+    }
+
+    /// Descarta lo escrito. El archivo debe estar ya cerrado. Si no se puede borrar, el error que motiva el descarte
+    /// ya describe el problema, así que no se pisa con otro.
+    pub(crate) fn abort(self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Reserva el archivo de destino según la política de conflictos. `None` significa que se omite porque ya existe.
+pub(crate) fn stage(target: &Path, conflict: Conflict) -> io::Result<Option<(File, Staged)>> {
+    if !matches!(conflict, Conflict::Overwrite) {
+        return Ok(open_target_at(target, conflict)?
+            .map(|(file, created)| (file, Staged { path: created.clone(), target: created })));
+    }
+    let dir = target.parent().unwrap_or_else(|| Path::new("."));
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    for n in 0..10_000u32 {
+        let tmp = dir.join(format!(".{name}.vali-part{n}"));
+        match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => return Ok(Some((file, Staged { path: tmp, target: target.to_path_buf() }))),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no se pudo reservar un archivo temporal"))
+}
+
 /// Escribe una entrada en `target` según la política de conflictos. Devuelve `false` si se omitió. Si la copia falla o
-/// se cancela, borra el archivo a medias para no dejar contenido truncado que un reintento tomaría por válido.
+/// se cancela, descarta lo escrito: ni queda contenido truncado que un reintento tomaría por válido, ni se pierde el
+/// archivo que había antes con «Reemplazar».
 pub(crate) fn write_entry(
     target: &Path,
     conflict: Conflict,
@@ -229,18 +293,20 @@ pub(crate) fn write_entry(
     budget: &mut Budget,
     cancel: &AtomicBool,
 ) -> Result<bool, ExtractError> {
-    let Some((file, created)) = open_target_at(target, conflict)? else {
+    let Some((file, staged)) = stage(target, conflict)? else {
         return Ok(false);
     };
     let mut writer = BufWriter::new(file);
     let result = copy_cancellable(src, &mut writer, budget, cancel)
         .and_then(|()| writer.flush().map_err(ExtractError::from));
-    if result.is_err() {
-        drop(writer);
-        // Si tampoco se puede borrar, el error original ya describe el problema; no se pisa con otro.
-        let _ = fs::remove_file(&created);
+    drop(writer);
+    match result {
+        Ok(()) => staged.commit().map(|()| true).map_err(ExtractError::from),
+        Err(e) => {
+            staged.abort();
+            Err(e)
+        }
     }
-    result.map(|()| true)
 }
 
 /// Lee entera una entrada cifrada: con ZipCrypto la cabecera solo verifica 1 byte, así que una clave incorrecta se
@@ -288,7 +354,7 @@ fn extract_zip(
     let mut archive = ZipArchive::new(file).map_err(zip_error)?;
 
     // Fase 1: contar archivos y validar la contraseña antes de escribir nada.
-    let mut budget = Budget::for_archive(zip_path);
+    let mut budget = Budget::for_zip(zip_path);
     let mut total = 0u64;
     let mut declared = 0u64;
     let mut first_encrypted: Option<usize> = None;
@@ -306,7 +372,7 @@ fn extract_zip(
     if let Some(i) = first_encrypted {
         let key = password.ok_or(ExtractError::NeedsPassword)?;
         let mut entry = archive.by_index_decrypt(i, key.as_bytes()).map_err(zip_error)?;
-        verify_decrypts(&mut entry, &mut Budget::for_archive(zip_path), cancel)?;
+        verify_decrypts(&mut entry, &mut Budget::for_zip(zip_path), cancel)?;
     }
 
     fs::create_dir_all(out_dir)?;
@@ -575,7 +641,7 @@ mod tests {
     fn budget_for(dir: &Path, archive_len: usize) -> Budget {
         let archive = dir.join("a.bin");
         fs::write(&archive, vec![0u8; archive_len]).expect("archivo");
-        Budget::for_archive(&archive)
+        Budget::for_zip(&archive)
     }
 
     #[test]
@@ -598,6 +664,15 @@ mod tests {
         // Mismo tamaño desde un archivo grande y razonable: no es bomba.
         let big = budget_for(dir.path(), 5 << 20);
         assert!(big.check(1, 2 << 30).is_ok());
+    }
+
+    #[test]
+    fn budget_without_a_ratio_basis_only_applies_the_absolute_caps() {
+        let budget = Budget::absolute();
+        // 7z/RAR legítimos pueden comprimir muchísimo: sin referencia de tamaño no hay proporción que vigilar.
+        assert!(budget.check(1, 90 << 30).is_ok());
+        assert!(budget.check(1, MAX_TOTAL_BYTES + 1).is_err());
+        assert!(budget.check(MAX_ENTRIES + 1, 1).is_err());
     }
 
     #[test]
@@ -638,6 +713,55 @@ mod tests {
         let result = write_entry(&target, Conflict::Rename, &mut Truncated(100), &mut budget, &cancel);
         assert!(matches!(result, Err(ExtractError::Cancelled)));
         assert!(!target.exists());
+    }
+
+    fn leftover_temps(dir: &Path) -> usize {
+        fs::read_dir(dir)
+            .expect("dir")
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains("vali-part"))
+            .count()
+    }
+
+    #[test]
+    fn a_failed_overwrite_keeps_the_users_existing_file() {
+        let dir = TempDir::new().expect("tmp");
+        let target = dir.path().join("a.txt");
+        fs::write(&target, b"original").expect("previo");
+        let mut budget = budget_for(dir.path(), 1_000);
+        let cancel = AtomicBool::new(false);
+
+        let result = write_entry(&target, Conflict::Overwrite, &mut Truncated(100), &mut budget, &cancel);
+        assert!(result.is_err());
+        assert_eq!(fs::read(&target).expect("leer"), b"original", "el archivo previo no se toca");
+        assert_eq!(leftover_temps(dir.path()), 0, "no queda el temporal");
+    }
+
+    #[test]
+    fn a_cancelled_overwrite_keeps_the_users_existing_file() {
+        let dir = TempDir::new().expect("tmp");
+        let target = dir.path().join("a.txt");
+        fs::write(&target, b"original").expect("previo");
+        let mut budget = budget_for(dir.path(), 1_000);
+
+        let result = write_entry(&target, Conflict::Overwrite, &mut Truncated(100), &mut budget, &AtomicBool::new(true));
+        assert!(matches!(result, Err(ExtractError::Cancelled)));
+        assert_eq!(fs::read(&target).expect("leer"), b"original");
+        assert_eq!(leftover_temps(dir.path()), 0);
+    }
+
+    #[test]
+    fn a_successful_overwrite_replaces_the_file_and_leaves_no_temp() {
+        let dir = TempDir::new().expect("tmp");
+        let target = dir.path().join("a.txt");
+        fs::write(&target, b"original").expect("previo");
+        let mut budget = budget_for(dir.path(), 1_000);
+
+        let src = &mut io::Cursor::new(b"nuevo".to_vec());
+        let done = write_entry(&target, Conflict::Overwrite, src, &mut budget, &AtomicBool::new(false));
+        assert!(matches!(done, Ok(true)));
+        assert_eq!(fs::read(&target).expect("leer"), b"nuevo");
+        assert_eq!(leftover_temps(dir.path()), 0);
     }
 
     #[test]

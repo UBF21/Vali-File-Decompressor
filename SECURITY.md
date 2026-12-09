@@ -22,7 +22,8 @@ arreglo se anuncia en el [CHANGELOG](CHANGELOG.md) y en las *releases*.
 ## Qué se considera en alcance
 
 - Extracción fuera de la carpeta de destino (*zip-slip*) en `.zip`, `.7z` o `.rar`.
-- Saltarse los límites contra bombas de compresión (100 GiB, un millón de entradas, proporción 1500:1 sobre 1 GiB).
+- Saltarse los límites contra bombas de compresión (100 GiB y un millón de entradas en los tres formatos; proporción
+  1500:1 sobre 1 GiB en `.zip`).
 - Escritura en disco con una contraseña incorrecta, o exposición de contraseñas.
 - Borrado o sobrescritura no pedidos de los archivos originales.
 - Cualquier salida de red: la aplicación debe funcionar sin conexión.

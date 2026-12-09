@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
-import { toast } from "sonner";
+import { useCallback, useState } from "react";
 import { pickFolder, pickZips } from "./api";
 import { BatchView } from "./BatchView";
 import { CommandMenu } from "./CommandMenu";
@@ -28,13 +27,6 @@ export default function App() {
 
   const loading = useViewTransition(view);
   const data = useAppData();
-  // Los fallos de lectura o escritura de los datos no deben ser silenciosos: el usuario cree que se guardó.
-  useEffect(() => {
-    if (data.error) toast.error(data.error, { duration: Infinity });
-  }, [data.error]);
-  useEffect(() => {
-    if (data.notice) toast.warning(data.notice, { duration: Infinity });
-  }, [data.notice]);
   const batch = useBatch({ settings: data.settings, profile: data.profile, onFinished: data.recordFinished });
   const canStart = batch.phase === "idle" && batch.rows.some((r) => !r.error) && data.settings.destination.trim() !== "";
 

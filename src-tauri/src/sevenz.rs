@@ -1,10 +1,9 @@
 //! Archivos 7-Zip (.7z), con o sin contraseña (cifrado AES-256, también de los nombres).
-use crate::extract::{write_entry, Budget, ExtractError, Outcome, MAX_TOTAL_BYTES};
+use crate::extract::{write_entry, Budget, ExtractError, Outcome};
 use crate::formats::safe_relative;
 use crate::models::Conflict;
 use sevenz_rust2::{ArchiveReader, EntryDecision, Error as SzError, Password};
 use std::fs::{self};
-use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -51,18 +50,40 @@ pub fn inspect(path: &Path) -> Result<(u64, u64, bool), String> {
 }
 
 /// Lee por completo la primera entrada cifrada: así una contraseña incorrecta se detecta antes de escribir nada.
-fn validate_password(path: &Path, password: &str, target: &str) -> Result<(), ExtractError> {
+/// Es cancelable y respeta los mismos topes que la extracción.
+fn validate_password(path: &Path, password: &str, target: &str, cancel: &AtomicBool) -> Result<(), ExtractError> {
     let mut reader = ArchiveReader::open(path, Password::from(password)).map_err(|e| classify(e, true))?;
+    let mut budget = Budget::absolute();
     let mut verified = false;
+    let mut failure: Option<ExtractError> = None;
     let result = reader.for_each_entries_with_decision(|entry, data| {
         if entry.name != target {
             return Ok(EntryDecision::Continue);
         }
-        // Con una clave incorrecta, LZMA/AES produce datos inválidos y la lectura falla: eso es lo que se detecta aquí.
-        io::copy(&mut data.take(MAX_TOTAL_BYTES), &mut io::sink()).map_err(SzError::MaybeBadPassword)?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                failure = Some(ExtractError::Cancelled);
+                return Ok(EntryDecision::Stop);
+            }
+            match data.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if let Err(e) = budget.add(n as u64) {
+                        failure = Some(e);
+                        return Ok(EntryDecision::Stop);
+                    }
+                }
+                // Con una clave incorrecta, LZMA/AES produce datos inválidos y la lectura falla: eso se detecta aquí.
+                Err(e) => return Err(SzError::MaybeBadPassword(e)),
+            }
+        }
         verified = true;
         Ok(EntryDecision::Stop)
     });
+    if let Some(e) = failure {
+        return Err(e);
+    }
     match result {
         Ok(()) if verified => Ok(()),
         Ok(()) => Err(ExtractError::Other("7z dañado o no válido (no se encontró la entrada cifrada)".into())),
@@ -81,7 +102,7 @@ pub fn extract(
     let has_password = password.is_some();
     let mut reader = ArchiveReader::open(path, password_of(password)).map_err(|e| classify(e, has_password))?;
 
-    let mut budget = Budget::for_archive(path);
+    let mut budget = Budget::absolute();
     let (total, first_encrypted) = {
         let archive = reader.archive();
         let streams = || archive.files.iter().filter(|f| !f.is_directory && !f.is_anti_item);
@@ -98,7 +119,7 @@ pub fn extract(
     };
     if let Some(target) = &first_encrypted {
         let pw = password.ok_or(ExtractError::NeedsPassword)?;
-        validate_password(path, pw, target)?;
+        validate_password(path, pw, target, cancel)?;
     }
 
     fs::create_dir_all(out_dir)?;

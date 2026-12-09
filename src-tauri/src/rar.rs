@@ -1,5 +1,5 @@
 //! Archivos WinRAR (.rar), con o sin contraseña. Solo lectura: la extracción usa la biblioteca oficial UnRAR.
-use crate::extract::{open_target_at, Budget, ExtractError, Outcome};
+use crate::extract::{stage, Budget, ExtractError, Outcome};
 use crate::formats::safe_relative;
 use crate::models::Conflict;
 use std::fs;
@@ -108,7 +108,7 @@ pub fn extract(
     let password = password.as_deref();
     let headers = list(path, password).map_err(|e| classify(e, has_password))?;
     let total = headers.iter().filter(|h| h.is_file()).count() as u64;
-    let mut budget = Budget::for_archive(path);
+    let mut budget = Budget::absolute();
     let declared = headers.iter().filter(|h| h.is_file()).fold(0u64, |acc, h| acc.saturating_add(h.unpacked_size));
     budget.check(headers.len() as u64, declared)?;
     // Con una entrada cifrada ya validada, un BadData posterior son datos dañados, no una clave incorrecta.
@@ -155,24 +155,28 @@ pub fn extract(
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        archive = match open_target_at(&target, conflict)? {
-            Some((placeholder, chosen)) => {
+        archive = match stage(&target, conflict)? {
+            Some((placeholder, staged)) => {
                 // Se reserva el nombre con la política de conflictos y UnRAR escribe el contenido encima.
                 drop(placeholder);
-                match header.extract_to(&chosen) {
+                match header.extract_to(staged.path()) {
                     Ok(next) => {
-                        files += 1;
                         // La biblioteca extrae cada archivo de una vez: se contabiliza lo escrito de verdad.
-                        let written = fs::metadata(&chosen)?.len();
-                        if let Err(e) = budget.add(written) {
-                            let _ = fs::remove_file(&chosen);
+                        let counted = fs::metadata(staged.path())
+                            .map_err(ExtractError::from)
+                            .and_then(|m| budget.add(m.len()));
+                        if let Err(e) = counted {
+                            staged.abort();
                             return Err(e);
                         }
+                        staged.commit()?;
+                        files += 1;
                         next
                     }
                     Err(e) => {
-                        // Sin esto quedaría el archivo vacío reservado, que «Omitir» respetaría para siempre.
-                        let _ = fs::remove_file(&chosen);
+                        // Sin esto quedaría el archivo reservado vacío, que «Omitir» respetaría para siempre, o se
+                        // habría perdido el que había antes con «Reemplazar».
+                        staged.abort();
                         return Err(classify(e, guess_wrong_password));
                     }
                 }
