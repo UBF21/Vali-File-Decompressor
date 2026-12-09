@@ -43,7 +43,7 @@ fn store_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
         let Some(parent) = dir.parent() else { return };
         let report = legacy::migrate(&dir, &parent.join(legacy::LEGACY_IDENTIFIER), &STORES);
         if !report.failed.is_empty() {
-            let notice = format!("No se pudieron traer datos de la versión anterior: {}.", report.failed.join("; "));
+            let notice = format!("Problema al migrar los datos de la versión anterior: {}. Se reintentará al abrir la aplicación de nuevo.", report.failed.join("; "));
             *MIGRATION_NOTICE.lock().unwrap_or_else(PoisonError::into_inner) = Some(notice);
         }
     });

@@ -28,4 +28,7 @@ arreglo se anuncia en el [CHANGELOG](CHANGELOG.md) y en las *releases*.
 - Borrado o sobrescritura no pedidos de los archivos originales.
 - Cualquier salida de red: la aplicación debe funcionar sin conexión.
 
+**Limitación conocida:** UnRAR extrae cada archivo de una sola vez, así que en `.rar` el tope de bytes escritos se aplica
+al terminar cada archivo y no mientras se escribe; los tamaños declarados sí se validan antes de empezar.
+
 Las vulnerabilidades de las bibliotecas de terceros se vigilan en cada CI con `cargo audit` y `pnpm audit`.

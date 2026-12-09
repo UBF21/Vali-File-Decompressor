@@ -15,7 +15,8 @@ type StoreName = "history" | "profiles" | "settings";
 /** Los fallos de lectura o escritura de los datos no deben ser silenciosos: el usuario cree que se guardó. Se avisa en el
  *  momento, sin pasar por estado, para que dos fallos a la vez o el mismo fallo repetido se muestren siempre. */
 const reportStoreProblem = (message: string, severity: "error" | "warning") =>
-  toast[severity](message, { duration: Infinity });
+  // El id es el propio mensaje: repetir el mismo fallo (o el doble efecto de StrictMode) actualiza el toast en lugar de apilar otro.
+  toast[severity](message, { id: message, duration: Infinity });
 
 /** Estado persistido en el directorio de datos de la app (JSON). */
 export function useStore<T>(name: StoreName, initial: T) {

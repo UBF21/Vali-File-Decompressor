@@ -117,7 +117,9 @@ nueva.
 ## Limitaciones conocidas
 
 - **Windows primero.** Linux y macOS no están soportados todavía.
-- En `.rar`, cancelar actúa **entre archivo y archivo**, no a mitad de un archivo muy grande.
+- En `.rar`, cancelar actúa **entre archivo y archivo**, no a mitad de un archivo muy grande. Por la misma razón, el tope
+  de bytes se comprueba con lo declarado al empezar y con lo escrito al terminar cada archivo; un `.rar` con tamaños
+  falsos podría escribir un archivo grande antes de cortarse.
 - Una contraseña de `.rar` solo puede usar caracteres de la página de códigos de Windows del equipo (p. ej. Windows-1252);
   si no caben, la aplicación lo indica.
 - Si todos los archivos de un lote están dañados, no hay nada que extraer y el lote no se registra.
