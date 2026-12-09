@@ -18,11 +18,40 @@ pnpm install
 pnpm tauri dev
 ```
 
-## Flujo de ramas
+## Estándar de desarrollo
 
-1. Parte de `dev` y crea una rama `feature/<tema>` o `fix/<tema>`.
-2. Abre el Pull Request hacia `dev`. `master` solo recibe versiones publicadas.
-3. Las versiones se congelan en `release/vX.Y.Z` (ver [Ramas, versiones y lanzamientos](README.md#ramas-versiones-y-lanzamientos)).
+### Ramas
+
+| Rama | Qué es | Quién la toca |
+| --- | --- | --- |
+| `master` | **Rama por defecto.** Código estable: cada commit es una versión publicada. | Solo recibe fusiones de `release/vX.Y.Z`. Nunca se commitea directo. |
+| `dev` | Integración de lo que viene. | Se fusiona por Pull Request desde `feature/*` y `fix/*`. |
+| `feature/<tema>`, `fix/<tema>` | Trabajo puntual. Salen de `dev` y vuelven a `dev`. | Cada persona en las suyas. |
+| `release/vX.Y.Z` | Congela una versión: solo correcciones, sin funciones nuevas. | Se crea desde `dev`; se fusiona en `master` y de vuelta en `dev`. |
+
+- Nadie hace *force push* a `master` ni a `dev`.
+- Una corrección urgente sobre una versión publicada se hace en `fix/<tema>` desde `master`, se publica como `PATCH` y se fusiona también en `dev`.
+
+### Pull Requests
+
+- Van hacia `dev`, pequeños y con un propósito. Se fusionan con *squash and merge*; así `dev` queda con un commit por cambio.
+- El **CI debe estar en verde** (`security` y `windows`) antes de fusionar.
+- Un PR sin pruebas para lo que cambia, o sin entrada en `CHANGELOG.md` cuando afecta al usuario, no se fusiona.
+- `release/*` → `master` se fusiona con un *merge commit* (conserva el historial de la versión) y se etiqueta ese commit.
+
+### Versiones y publicación
+
+- [Versionado semántico](https://semver.org/lang/es/): `MAJOR.MINOR.PATCH`. La versión vive en `package.json`, `src-tauri/Cargo.toml` y `src-tauri/tauri.conf.json`, y deben coincidir con el tag.
+- Se publica subiendo un tag `vX.Y.Z` sobre `master`. El flujo **Release** compila, prueba, firma si hay firma configurada y crea la *release* de GitHub con el instalador, `SHA256SUMS.txt` y el SBOM.
+- Orden: `release/vX.Y.Z` con el CI en verde → fusionar en `master` → tag → fusionar en `dev`.
+
+### Calidad y seguridad
+
+- Nada de secretos, claves ni datos personales en el repositorio (el CI ejecuta gitleaks).
+- Los archivos comprimidos de prueba se generan en las pruebas; no se versionan archivos de terceros.
+- Dependencias nuevas: justifícalas en el PR. `pnpm audit` y `cargo audit` deben seguir limpios.
+- Si cambias `package.json`, ejecuta `pnpm install` y **commitea `pnpm-lock.yaml`** completo: el CI usa `--frozen-lockfile`.
+- No se reformatea código ajeno en un PR de otra cosa.
 
 ## Antes de abrir el Pull Request
 
