@@ -1,5 +1,8 @@
 # Vali-File-Decompressor
 
+[![CI](https://github.com/UBF21/Vali-File-Decompressor/actions/workflows/ci.yml/badge.svg)](https://github.com/UBF21/Vali-File-Decompressor/actions/workflows/ci.yml)
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
+
 Aplicación de escritorio para **Windows** que extrae muchos archivos comprimidos de una sola vez y los deja
 **ordenados**: `.zip`, `.7z` (7-Zip) y `.rar` (WinRAR), con o sin contraseña.
 
@@ -24,6 +27,7 @@ necesita que cada uno termine en su carpeta correcta, sin hacerlo a mano y sin p
 - [Estructura del proyecto](#estructura-del-proyecto)
 - [Ramas, versiones y lanzamientos](#ramas-versiones-y-lanzamientos)
 - [Firma del instalador](#firma-del-instalador)
+- [Contribuir y seguridad](#contribuir-y-seguridad)
 - [Licencia](#licencia)
 
 ## Qué hace
@@ -201,6 +205,12 @@ Firmar el instalador (Authenticode) es lo que evita la advertencia de SmartScree
 [SignPath Foundation](https://signpath.org/foundation), que ofrece firma gratuita a proyectos de código abierto. Los
 pasos para activarla están en [`docs/FIRMA.md`](docs/FIRMA.md). Mientras no esté activada, las versiones se publican
 sin firmar y llevan su suma SHA-256.
+
+## Contribuir y seguridad
+
+- Guía para colaborar: [CONTRIBUTING.md](CONTRIBUTING.md).
+- Vulnerabilidades: repórtalas en privado según [SECURITY.md](SECURITY.md).
+- Historial de versiones: [CHANGELOG.md](CHANGELOG.md).
 
 ## Licencia
 

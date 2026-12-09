@@ -2,6 +2,8 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado semántico.
 
+## [Sin publicar]
+
 ## [0.1.0] - 2026-12-08
 
 Primera versión.
@@ -21,3 +23,6 @@ Primera versión.
 ### Corregido
 - Las contraseñas con acentos o `ñ` no abrían los `.rar` (UnRAR espera la página de códigos de Windows, no UTF-8).
 - La carpeta de destino de un `.7z` o `.rar` mostraba la extensión en el nombre.
+
+[Sin publicar]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.1.0...dev
+[0.1.0]: https://github.com/UBF21/Vali-File-Decompressor/releases/tag/v0.1.0

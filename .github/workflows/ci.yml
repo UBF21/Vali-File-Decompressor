@@ -60,6 +60,8 @@ jobs:
           cache: pnpm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -72,6 +74,9 @@ jobs:
 
       - name: Pruebas de la interfaz
         run: pnpm test
+
+      - name: Análisis estático (clippy)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       # Las pruebas con WinRAR real (rar_real) se omiten solas: el runner no trae Rar.exe.
       - name: Pruebas del motor
