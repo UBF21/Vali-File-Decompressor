@@ -14,6 +14,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Solo las ramas de versión (release/*) de este mismo repositorio pueden fusionarse en master. GitHub no permite
+  # restringir la rama de origen de un Pull Request con la protección de ramas, así que se comprueba aquí y se exige
+  # como check obligatorio en master.
+  source-branch:
+    if: ${{ github.event_name == 'pull_request' && github.base_ref == 'master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: La rama de origen debe ser release/*
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          if [ "$FROM_FORK" = "true" ]; then
+            echo "::error::Un Pull Request desde un fork no puede fusionarse en master."
+            exit 1
+          fi
+          case "$HEAD_REF" in
+            release/*) echo "Origen válido: $HEAD_REF" ;;
+            *)
+              echo "::error::master solo recibe fusiones de release/*; este Pull Request viene de '$HEAD_REF'. Ábrelo hacia dev."
+              exit 1
+              ;;
+          esac
+
   # Secretos subidos por error y dependencias con vulnerabilidades conocidas (npm y crates).
   security:
     runs-on: ubuntu-latest
