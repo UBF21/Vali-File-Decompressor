@@ -24,13 +24,14 @@ pnpm tauri dev
 
 | Rama | Qué es | Quién la toca |
 | --- | --- | --- |
-| `master` | **Rama por defecto.** Código estable: cada commit es una versión publicada. | Solo recibe fusiones de `release/vX.Y.Z`. Nunca se commitea directo. |
+| `master` | **Rama por defecto.** Código estable: cada commit es una versión publicada. | Solo recibe fusiones de `release/*` por Pull Request. Está protegida: no se commitea directo. |
 | `dev` | Integración de lo que viene. | Se fusiona por Pull Request desde `feature/*` y `fix/*`. |
 | `feature/<tema>`, `fix/<tema>` | Trabajo puntual. Salen de `dev` y vuelven a `dev`. | Cada persona en las suyas. |
 | `release/vX.Y.Z` | Congela una versión: solo correcciones, sin funciones nuevas. | Se crea desde `dev`; se fusiona en `master` y de vuelta en `dev`. |
 
 - Nadie hace *force push* a `master` ni a `dev`.
-- Una corrección urgente sobre una versión publicada se hace en `fix/<tema>` desde `master`, se publica como `PATCH` y se fusiona también en `dev`.
+- **Protección de `master`** (se aplica también a administradores): exige Pull Request, los checks `security`, `windows` y `source-branch` en verde y la rama al día, y prohíbe el *force push* y borrar la rama. El check `source-branch` falla si el Pull Request no viene de una rama `release/*` de este repositorio.
+- Una corrección urgente sobre una versión publicada se hace en `release/vX.Y.Z` (con el `PATCH` siguiente) creada desde `master`; se fusiona en `master` por Pull Request, se etiqueta y se fusiona también en `dev`.
 
 ### Pull Requests
 
