@@ -1,6 +1,6 @@
 [package]
 name = "Vali-File-Decompressor"
-version = "0.1.0"
+version = "0.1.1"
 description = "Extrae por lotes archivos ZIP, 7z y RAR y los deja ordenados"
 license = "MIT"
 edition = "2021"

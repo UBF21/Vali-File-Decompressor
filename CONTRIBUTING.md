@@ -25,18 +25,18 @@ pnpm tauri dev
 | Rama | Qué es | Quién la toca |
 | --- | --- | --- |
 | `master` | **Rama por defecto.** Código estable: cada commit es una versión publicada. | Solo recibe fusiones de `release/*` por Pull Request. Está protegida: no se commitea directo. |
-| `dev` | Integración de lo que viene. | Se fusiona por Pull Request desde `feature/*` y `fix/*`. |
+| `dev` | Integración de lo que viene. Está protegida: no se commitea directo. | Se fusiona por Pull Request desde `feature/*` y `fix/*`. |
 | `feature/<tema>`, `fix/<tema>` | Trabajo puntual. Salen de `dev` y vuelven a `dev`. | Cada persona en las suyas. |
-| `release/vX.Y.Z` | Congela una versión: solo correcciones, sin funciones nuevas. | Se crea desde `dev`; se fusiona en `master` y de vuelta en `dev`. |
+| `release/vX.Y.Z` | Congela una versión: solo correcciones, sin funciones nuevas. Está protegida: no se commitea directo. | Se crea desde `dev`; sus correcciones entran por Pull Request; se fusiona en `master` y de vuelta en `dev`. |
 
-- Nadie hace *force push* a `master` ni a `dev`.
-- **Protección de `master`** (se aplica también a administradores): exige Pull Request, los checks `security`, `windows` y `source-branch` en verde y la rama al día, y prohíbe el *force push* y borrar la rama. El check `source-branch` falla si el Pull Request no viene de una rama `release/*` de este repositorio.
+- **Ninguna rama de integración recibe commits directos:** `master`, `dev` y `release/*` solo cambian por Pull Request. Solo `feature/*` y `fix/*` son libres, porque son el origen de los Pull Requests.
+- **Protección** (se aplica también a administradores): exige Pull Request, los checks `security` y `windows` en verde y la rama al día, y prohíbe el *force push* y borrar la rama. En `master` se exige además `source-branch`, que falla si el Pull Request no viene de una rama `release/*` de este repositorio.
 - Una corrección urgente sobre una versión publicada se hace en `release/vX.Y.Z` (con el `PATCH` siguiente) creada desde `master`; se fusiona en `master` por Pull Request, se etiqueta y se fusiona también en `dev`.
 
 ### Pull Requests
 
-- Van hacia `dev`, pequeños y con un propósito. Se fusionan con *squash and merge*; así `dev` queda con un commit por cambio.
-- El **CI debe estar en verde** (`security` y `windows`) antes de fusionar.
+- Van hacia `dev` (o hacia `release/*` si es una corrección de esa versión), pequeños y con un propósito. Se fusionan con *squash and merge*; así `dev` queda con un commit por cambio.
+- El **CI debe estar en verde** (`security` y `windows`) antes de fusionar; GitHub no deja fusionar sin él.
 - Un PR sin pruebas para lo que cambia, o sin entrada en `CHANGELOG.md` cuando afecta al usuario, no se fusiona.
 - `release/*` → `master` se fusiona con un *merge commit* (conserva el historial de la versión) y se etiqueta ese commit.
 
@@ -44,6 +44,7 @@ pnpm tauri dev
 
 - [Versionado semántico](https://semver.org/lang/es/): `MAJOR.MINOR.PATCH`. La versión vive en `package.json`, `src-tauri/Cargo.toml` y `src-tauri/tauri.conf.json`, y deben coincidir con el tag.
 - Se publica subiendo un tag `vX.Y.Z` sobre `master`. El flujo **Release** compila, prueba, firma si hay firma configurada y crea la *release* de GitHub con el instalador, `SHA256SUMS.txt` y el SBOM.
+- **Las notas de la release salen de `CHANGELOG.md`**: antes de etiquetar, la sección de la versión debe llamarse `## [X.Y.Z] - AAAA-MM-DD` y no estar vacía. Si falta, el flujo Release falla antes de compilar. La tabla de descarga, la suma SHA-256 y los requisitos los añade el flujo (`.github/scripts/notas-release.ps1`).
 - Orden: `release/vX.Y.Z` con el CI en verde → fusionar en `master` → tag → fusionar en `dev`.
 
 ### Calidad y seguridad
