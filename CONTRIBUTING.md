@@ -44,6 +44,7 @@ pnpm tauri dev
 
 - [Versionado semántico](https://semver.org/lang/es/): `MAJOR.MINOR.PATCH`. La versión vive en `package.json`, `src-tauri/Cargo.toml` y `src-tauri/tauri.conf.json`, y deben coincidir con el tag.
 - Se publica subiendo un tag `vX.Y.Z` sobre `master`. El flujo **Release** compila, prueba, firma si hay firma configurada y crea la *release* de GitHub con el instalador, `SHA256SUMS.txt` y el SBOM.
+- **Las notas de la release salen de `CHANGELOG.md`**: antes de etiquetar, la sección de la versión debe llamarse `## [X.Y.Z] - AAAA-MM-DD` y no estar vacía. Si falta, el flujo Release falla antes de compilar. La tabla de descarga, la suma SHA-256 y los requisitos los añade el flujo (`.github/scripts/notas-release.ps1`).
 - Orden: `release/vX.Y.Z` con el CI en verde → fusionar en `master` → tag → fusionar en `dev`.
 
 ### Calidad y seguridad
