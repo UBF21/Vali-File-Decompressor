@@ -4,6 +4,17 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+### Cambiado
+- Nuevo diseño de la barra lateral: secciones agrupadas en «Trabajo» y «Soporte», la sección actual se marca con una barra de color, los atajos (`Ctrl 1`…`Ctrl 4`) y los contadores se ven en cada botón, y el pie recuerda la paleta de comandos (`Ctrl K`).
+- La versión que se muestra en la barra lateral ya es la real de la aplicación (antes decía «0.1» siempre).
+
+### Corregido
+- Con la barra lateral plegada, la etiqueta de «Soporte» podía tapar el último botón e impedir pulsarlo.
+
+### Interno
+- Una sola lista de secciones (`src/sections.ts`) alimenta la barra lateral, los atajos y la paleta de comandos, para que no se desalineen.
+- Pruebas de componente de la barra lateral (`jsdom` y Testing Library, como dependencias de desarrollo) y una que comprueba que la versión coincide en `package.json`, `tauri.conf.json` y `Cargo.toml`.
+
 ## [0.1.1] - 2026-12-11
 
 ### Corregido

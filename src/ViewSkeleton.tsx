@@ -1,4 +1,4 @@
-import type { View } from "./Sidebar";
+import type { View } from "./sections";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
