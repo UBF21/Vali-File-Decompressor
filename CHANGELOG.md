@@ -4,8 +4,15 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+## [0.1.1] - 2026-12-11
+
 ### Corregido
-- El logo de la barra lateral no se veía en el instalador publicado: la imagen estaba excluida del repositorio por error.
+- El logo de la barra lateral no se veía en el instalador de la 0.1.0: la imagen estaba excluida del repositorio por error.
+
+### Interno
+- Pruebas que comprueban que los archivos que la aplicación necesita (recursos públicos e iconos del instalador) existen y están versionados, para que un fallo así se detecte en el CI.
+- Las notas de cada release se generan desde este archivo, con la tabla de descarga, la suma SHA-256 y los requisitos. El flujo falla antes de compilar si falta la sección de la versión.
+- Todas las ramas de integración (`master`, `dev`, `release/*`) están protegidas: solo cambian por Pull Request con el CI en verde.
 
 ## [0.1.0] - 2026-12-08
 
@@ -49,5 +56,6 @@ Primera versión.
 - Las contraseñas con acentos o `ñ` no abrían los `.rar` (UnRAR espera la página de códigos de Windows, no UTF-8).
 - La carpeta de destino de un `.7z` o `.rar` mostraba la extensión en el nombre.
 
-[Sin publicar]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.1.0...dev
+[Sin publicar]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.1.1...dev
+[0.1.1]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/UBF21/Vali-File-Decompressor/releases/tag/v0.1.0
