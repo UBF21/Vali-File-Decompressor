@@ -4,6 +4,9 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+### Corregido
+- El logo de la barra lateral no se veía en el instalador publicado: la imagen estaba excluida del repositorio por error.
+
 ## [0.1.0] - 2026-12-08
 
 Primera versión.
