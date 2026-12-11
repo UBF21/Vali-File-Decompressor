@@ -68,6 +68,11 @@ jobs:
             if ($v -ne $version -and $v -ne $core) { throw "El tag $env:TAG no coincide con las versiones del proyecto." }
           }
 
+      # Falla ya, antes de compilar, si CHANGELOG.md no tiene (o tiene vacía) la sección de esta versión.
+      - name: El CHANGELOG debe tener las notas de esta versión
+        shell: pwsh
+        run: ./.github/scripts/notas-release.ps1 -Tag $env:TAG -Installer x -Hash x -Signed $false -Repo "${{ github.repository }}" -Out "$env:RUNNER_TEMP/notas-comprobacion.md"
+
       - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
@@ -155,8 +160,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SIGNED: ${{ steps.assets.outputs.signed }}
         run: |
-          $notes = if ($env:SIGNED -eq 'True') { "Instalador firmado con SignPath Foundation." } else { "Instalador **sin firmar**: Windows SmartScreen puede mostrar una advertencia. Verifica la suma SHA-256 de ``SHA256SUMS.txt``." }
+          $installer = "${{ steps.installer.outputs.name }}"
+          # La suma del instalador, buscada por su nombre: SHA256SUMS.txt podría tener más líneas algún día.
+          $line = Get-Content release/SHA256SUMS.txt | Where-Object { $_ -match [regex]::Escape($installer) + '$' } | Select-Object -First 1
+          if (-not $line) { throw "SHA256SUMS.txt no tiene la suma de $installer." }
+          $hash = ($line -split '\s+')[0]
+          $notesFile = Join-Path $env:RUNNER_TEMP 'notas-release.md'
+          ./.github/scripts/notas-release.ps1 -Tag $env:TAG -Installer $installer -Hash $hash -Signed ($env:SIGNED -eq 'True') -Repo "${{ github.repository }}" -Out $notesFile
           $files = Get-ChildItem release | ForEach-Object { $_.FullName }
-          $ghArgs = @($env:TAG) + $files + @('--title', "Vali-File-Decompressor $env:TAG", '--generate-notes', '--notes', $notes)
+          $ghArgs = @($env:TAG) + $files + @('--title', "Vali-File-Decompressor $($env:TAG.TrimStart('v'))", '--notes-file', $notesFile)
           if ($env:TAG -match '-') { $ghArgs += '--prerelease' }
           gh release create @ghArgs
