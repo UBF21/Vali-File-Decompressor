@@ -4,6 +4,7 @@ import { ActionBar } from "./ActionBar";
 import { DestinationBar } from "./DestinationBar";
 import { api, onDrop, pickZips } from "./api";
 import { FilesPane } from "./FilesPane";
+import type { Shortfall } from "./freeSpace";
 import { summarizeBatch } from "./batchSummary";
 import type { Batch } from "./hooks";
 import { useMedia } from "./hooks/use-media";
@@ -25,6 +26,9 @@ interface Props {
   batch: Batch;
   lastEntry: HistoryEntry | null;
   editProfiles: () => void;
+  shortfall: Shortfall | null;
+  /** Inicia el lote pasando por la confirmación de espacio. */
+  requestStart: () => void;
 }
 
 function useDropTarget(addPaths: (p: string[]) => void) {
@@ -46,7 +50,7 @@ function useErrorToast(error: string | null, dismiss: () => void) {
   }, [error, dismiss]);
 }
 
-export function BatchView({ settings, updateSettings, profiles, profile, batch, lastEntry, editProfiles }: Props) {
+export function BatchView({ settings, updateSettings, profiles, profile, batch, lastEntry, editProfiles, shortfall, requestStart }: Props) {
   const over = useDropTarget(batch.addPaths);
   const narrow = useMedia("(max-width: 900px)");
   const [settingsOpen, setSettingsOpen] = useState(true);
@@ -58,7 +62,7 @@ export function BatchView({ settings, updateSettings, profiles, profile, batch, 
   useErrorToast(batch.error, batch.dismissError);
   useShortcuts({
     "ctrl+o": async () => !running && batch.addPaths(await pickZips()),
-    "ctrl+enter": () => canStart && batch.start(),
+    "ctrl+enter": () => canStart && requestStart(),
   });
 
   const exportLast = async () => {
@@ -108,6 +112,7 @@ export function BatchView({ settings, updateSettings, profiles, profile, batch, 
         phase={batch.phase}
         rows={batch.rows}
         destinationMissing={destinationMissing}
+        shortfall={shortfall}
         missingPassword={s.missingPassword.length}
         completed={s.completed}
         total={batch.targets.length}
@@ -115,7 +120,7 @@ export function BatchView({ settings, updateSettings, profiles, profile, batch, 
         pending={s.pending.length}
         canRetry={s.pending.some((r) => batch.passwords[r.path])}
         canExport={lastEntry !== null}
-        onStart={() => batch.start()}
+        onStart={requestStart}
         onCancel={batch.cancel}
         onRetry={() => batch.start(s.pending.map((r) => r.path))}
         onExport={exportLast}

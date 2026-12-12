@@ -109,6 +109,14 @@ async fn preview_zips(items: Vec<String>, config: JobConfig) -> Result<Vec<Previ
     .map_err(|e| e.to_string())
 }
 
+/// Espacio libre del volumen donde irá `path` (aunque la carpeta aún no exista); `None` si el sistema no lo informa.
+#[tauri::command]
+async fn free_space(path: String) -> Result<Option<u64>, String> {
+    tauri::async_runtime::spawn_blocking(move || space::free_bytes(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Crea los zips de práctica de la bienvenida en una carpeta temporal.
 #[tauri::command]
 async fn create_sample_zips() -> Result<sample::SampleSet, String> {
@@ -213,6 +221,7 @@ pub fn run() {
             test_label,
             expand_paths,
             preview_zips,
+            free_space,
             create_sample_zips,
             start_extract,
             cancel_extract,

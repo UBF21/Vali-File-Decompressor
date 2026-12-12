@@ -3,11 +3,13 @@ import { pickFolder, pickZips } from "./api";
 import { BatchView } from "./BatchView";
 import { CommandMenu } from "./CommandMenu";
 import { DocsView } from "./DocsView";
+import { useSpaceGuard } from "./freeSpace";
 import { HistoryView } from "./HistoryView";
 import { useBatch } from "./hooks";
 import { useViewTransition } from "./hooks/use-view-transition";
 import { Onboarding } from "./Onboarding";
 import { ProfilesView } from "./ProfilesView";
+import { SpaceWarningDialog } from "./SpaceWarningDialog";
 import { ViewSkeleton } from "./ViewSkeleton";
 import { shortcutsFor } from "./navigation";
 import { AppSidebar, type View } from "./Sidebar";
@@ -29,6 +31,9 @@ export default function App() {
   const data = useAppData();
   const batch = useBatch({ settings: data.settings, profile: data.profile, onFinished: data.recordFinished });
   const canStart = batch.phase === "idle" && batch.rows.some((r) => !r.error) && data.settings.destination.trim() !== "";
+
+  const startBatch = useCallback(() => batch.start(), [batch]);
+  const space = useSpaceGuard({ rows: batch.rows, passwords: batch.passwords, destination: data.settings.destination, idle: batch.phase === "idle", start: startBatch });
 
   const goToBatch = useCallback(() => setView("batch"), []);
   const trySample = useSample({ settings: data.settings, updateSettings: data.updateSettings, profiles: data.profiles, setProfiles: data.setProfiles, batch, goToBatch });
@@ -63,7 +68,7 @@ export default function App() {
         ) : (
           <div key={view} className="flex min-h-0 flex-1 animate-rise flex-col">
             {view === "batch" && (
-              <BatchView settings={data.settings} updateSettings={data.updateSettings} profiles={data.profiles} profile={data.profile} batch={batch} lastEntry={data.lastEntry} editProfiles={editProfiles} />
+              <BatchView settings={data.settings} updateSettings={data.updateSettings} profiles={data.profiles} profile={data.profile} batch={batch} lastEntry={data.lastEntry} editProfiles={editProfiles} shortfall={space.shortfall} requestStart={space.requestStart} />
             )}
             {view === "history" && <HistoryView entries={data.history} clear={data.clearHistory} />}
             {view === "docs" && <DocsView onShowWelcome={() => setWelcomeForced(true)} onTrySample={trySample} />}
@@ -82,12 +87,13 @@ export default function App() {
           const dir = await pickFolder("Carpeta con archivos ZIP");
           if (dir) batch.addPaths([dir]);
         }}
-        onStart={() => batch.start()}
+        onStart={space.requestStart}
         onReset={batch.reset}
         onSelectProfile={(id) => data.updateSettings({ profileId: id })}
         onTrySample={trySample}
         onShowWelcome={() => setWelcomeForced(true)}
       />
+      <SpaceWarningDialog shortfall={space.shortfall} open={space.confirming} onOpenChange={space.setConfirming} onConfirm={startBatch} />
       {showWelcome && <Onboarding open destination={data.settings.destination} onPickDestination={pickDestination} onFinish={finishWelcome} />}
     </SidebarProvider>
   );

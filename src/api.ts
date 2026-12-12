@@ -21,6 +21,7 @@ export const api = {
   expandPaths: (paths: string[]) => invoke<string[]>("expand_paths", { paths }),
   previewZips: (items: string[], config: JobConfig) =>
     invoke<PreviewRow[]>("preview_zips", { items, config }),
+  freeSpace: (path: string) => invoke<number | null>("free_space", { path }),
   createSampleZips: () => invoke<SampleSet>("create_sample_zips"),
   startExtract: (items: string[], config: JobConfig, passwords: Record<string, string>) =>
     invoke<void>("start_extract", { request: { items, config, passwords } }),
