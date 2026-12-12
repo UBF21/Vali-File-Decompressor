@@ -2,6 +2,7 @@
 use crate::extract::{self, ExtractError};
 use crate::models::{ExtractRequest, Finished, ItemResult, Progress};
 use crate::naming;
+use crate::space;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -82,11 +83,45 @@ pub fn aborted(request: &ExtractRequest) -> Finished {
     }
 }
 
+/// Aviso si lo que declara el archivo no cabe en el disco de destino, antes de escribir nada. Se mide justo antes de
+/// cada archivo: lo que ya extrajeron los anteriores del lote ya no está libre. Si el archivo no se puede leer o el
+/// sistema no informa el espacio, no se bloquea: la extracción informa su propio error.
+///
+/// Es una comprobación aproximada: usa el tamaño que declara la cabecera del archivo (que puede ser falso), cuenta
+/// también las entradas que luego se omitan por conflicto y no suma el temporal de «Reemplazar». Sirve para avisar
+/// del caso corriente (disco casi lleno), no para garantizar que no falte espacio.
+fn check_space(
+    item: &str,
+    cfg: &crate::models::JobConfig,
+    out_dir: &Path,
+    free_bytes: &dyn Fn(&Path) -> Option<u64>,
+) -> Option<String> {
+    let row = extract::inspect(item, cfg);
+    if row.error.is_some() {
+        return None;
+    }
+    let Some(free) = free_bytes(out_dir) else {
+        eprintln!("no se pudo medir el espacio libre de {}: se extrae sin comprobarlo", out_dir.display());
+        return None;
+    };
+    space::ensure_fits(row.uncompressed_bytes, free).err()
+}
+
 /// Procesa los zips en orden. `emit` recibe el avance; el resultado final incluye cada zip.
 pub fn run_batch(
     request: &ExtractRequest,
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(Progress),
+) -> Finished {
+    run_batch_with(request, cancel, emit, &space::free_bytes)
+}
+
+/// Como [`run_batch`], pero con la medición del espacio libre inyectable (las pruebas no pueden llenar un disco).
+pub fn run_batch_with(
+    request: &ExtractRequest,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(Progress),
+    free_bytes: &dyn Fn(&Path) -> Option<u64>,
 ) -> Finished {
     let cfg = &request.config;
     let mut results: Vec<ItemResult> = Vec::with_capacity(request.items.len());
@@ -121,14 +156,17 @@ pub fn run_batch(
         };
 
         let password = request.passwords.get(item).map(String::as_str);
-        let outcome = extract::extract_one(
-            zip_path,
-            &out_dir,
-            cfg.conflict,
-            password.filter(|p| !p.is_empty()),
-            cancel,
-            &mut on_progress,
-        );
+        let outcome = match check_space(item, cfg, &out_dir, free_bytes) {
+            Some(aviso) => Err(ExtractError::Other(aviso)),
+            None => extract::extract_one(
+                zip_path,
+                &out_dir,
+                cfg.conflict,
+                password.filter(|p| !p.is_empty()),
+                cancel,
+                &mut on_progress,
+            ),
+        };
 
         let (status, files, skipped, mut message): (&'static str, u64, u64, Option<String>) =
             match outcome {

@@ -7,6 +7,7 @@ pub mod naming;
 pub mod rar;
 pub mod sample;
 pub mod sevenz;
+pub mod space;
 pub mod store;
 
 use models::{ExtractRequest, JobConfig, PreviewRow, Progress, Rule};
