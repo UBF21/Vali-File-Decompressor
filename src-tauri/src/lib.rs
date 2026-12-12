@@ -7,6 +7,7 @@ pub mod naming;
 pub mod rar;
 pub mod sample;
 pub mod sevenz;
+pub mod space;
 pub mod store;
 
 use models::{ExtractRequest, JobConfig, PreviewRow, Progress, Rule};
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once, PoisonError};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default)]
 struct Runner {
@@ -108,6 +110,14 @@ async fn preview_zips(items: Vec<String>, config: JobConfig) -> Result<Vec<Previ
     .map_err(|e| e.to_string())
 }
 
+/// Espacio libre del volumen donde irá `path` (aunque la carpeta aún no exista); `None` si el sistema no lo informa.
+#[tauri::command]
+async fn free_space(path: String) -> Result<Option<u64>, String> {
+    tauri::async_runtime::spawn_blocking(move || space::free_bytes(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Crea los zips de práctica de la bienvenida en una carpeta temporal.
 #[tauri::command]
 async fn create_sample_zips() -> Result<sample::SampleSet, String> {
@@ -178,32 +188,35 @@ fn export_text(path: String, content: String) -> Result<(), String> {
     fs::write(path, format!("\u{FEFF}{content}")).map_err(|e| e.to_string())
 }
 
-/// Abre una carpeta en el explorador. Solo carpetas: con un archivo, el sistema lo ejecutaría.
-#[tauri::command]
-fn open_path(path: String) -> Result<(), String> {
-    let folder = Path::new(&path);
-    // Una ruta relativa podría leerse como opción del programa que la abre.
+/// La carpeta que se puede abrir: absoluta y existente. Una ruta relativa podría leerse como opción del programa que
+/// la abre, y un archivo lo ejecutaría el sistema, por eso solo se aceptan carpetas.
+fn openable_folder(path: &str) -> Result<&Path, String> {
+    let folder = Path::new(path);
     if !folder.is_absolute() || !folder.is_dir() {
         return Err("La carpeta ya no existe".into());
     }
-    let program = if cfg!(target_os = "windows") {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    std::process::Command::new(program)
-        .arg(&path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    Ok(folder)
+}
+
+/// Abre una carpeta en el explorador del sistema. Solo carpetas: con un archivo, el sistema lo ejecutaría.
+///
+/// Va en un hilo aparte: comprobar y abrir una carpeta de red lenta o caída puede tardar, y un comando síncrono
+/// congelaría la ventana mientras tanto.
+#[tauri::command]
+async fn open_path(app: AppHandle, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = openable_folder(&path)?;
+        app.opener().open_path(folder.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(Runner::default())
         .invoke_handler(tauri::generate_handler![
             load_store,
@@ -212,6 +225,7 @@ pub fn run() {
             test_label,
             expand_paths,
             preview_zips,
+            free_space,
             create_sample_zips,
             start_extract,
             cancel_extract,
@@ -220,4 +234,22 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| eprintln!("error al iniciar la aplicación: {e}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::openable_folder;
+
+    #[test]
+    fn solo_se_abren_carpetas_absolutas_y_existentes() {
+        let dir = tempfile::tempdir().unwrap();
+        let carpeta = dir.path().to_string_lossy().into_owned();
+        assert!(openable_folder(&carpeta).is_ok());
+
+        let archivo = dir.path().join("a.txt");
+        std::fs::write(&archivo, b"x").unwrap();
+        for malo in [archivo.to_string_lossy().into_owned(), dir.path().join("no-existe").to_string_lossy().into_owned(), "relativa/carpeta".into(), "-opcion".into(), String::new()] {
+            assert_eq!(openable_folder(&malo).unwrap_err(), "La carpeta ya no existe", "{malo:?}");
+        }
+    }
 }

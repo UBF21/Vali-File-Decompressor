@@ -4,6 +4,24 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+## [0.2.0] - 2026-12-12
+
+### Añadido
+- Antes de extraer cada archivo se comprueba que quepa en el disco de destino. Si no cabe, ese archivo queda con el error «Espacio insuficiente» (con lo que hace falta y lo que hay libre), sin escribir nada, y el resto del lote sigue. Antes fallaba a mitad con el disco lleno y media carpeta escrita. Es una comprobación aproximada: usa el tamaño que declara el archivo y no cuenta el temporal de «Reemplazar». Si no se puede medir el espacio, se extrae sin comprobar.
+- Aviso de espacio en la pantalla de revisión: si el lote no cabe en el destino, la barra inferior lo dice con las cifras («hacen falta 59 MB y hay 977 KB libres») y, al extraer, pide confirmar. Si cabe, no muestra nada. Se vuelve a medir al cambiar el destino.
+
+### Cambiado
+- Nuevo diseño de la barra lateral: secciones agrupadas en «Trabajo» y «Soporte», la sección actual se marca con una barra de color, los atajos (`Ctrl 1`…`Ctrl 4`) y los contadores se ven en cada botón, y el pie recuerda la paleta de comandos (`Ctrl K`).
+- La versión que se muestra en la barra lateral ya es la real de la aplicación (antes decía «0.1» siempre).
+
+### Corregido
+- Con la barra lateral plegada, la etiqueta de «Soporte» podía tapar el último botón e impedir pulsarlo.
+
+### Interno
+- «Abrir carpeta» usa `tauri-plugin-opener` en vez de lanzar el explorador a mano, con la misma guarda (solo carpetas absolutas y existentes, mismo mensaje) y sin dar permisos nuevos a la interfaz.
+- Una sola lista de secciones (`src/sections.ts`) alimenta la barra lateral, los atajos y la paleta de comandos, para que no se desalineen.
+- Pruebas de componente de la barra lateral (`jsdom` y Testing Library, como dependencias de desarrollo) y una que comprueba que la versión coincide en `package.json`, `tauri.conf.json` y `Cargo.toml`.
+
 ## [0.1.1] - 2026-12-11
 
 ### Corregido
@@ -56,6 +74,7 @@ Primera versión.
 - Las contraseñas con acentos o `ñ` no abrían los `.rar` (UnRAR espera la página de códigos de Windows, no UTF-8).
 - La carpeta de destino de un `.7z` o `.rar` mostraba la extensión en el nombre.
 
-[Sin publicar]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.1.1...dev
+[Sin publicar]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.2.0...dev
+[0.2.0]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/UBF21/Vali-File-Decompressor/releases/tag/v0.1.0
