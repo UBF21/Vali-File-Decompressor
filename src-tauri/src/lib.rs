@@ -199,10 +199,17 @@ fn openable_folder(path: &str) -> Result<&Path, String> {
 }
 
 /// Abre una carpeta en el explorador del sistema. Solo carpetas: con un archivo, el sistema lo ejecutaría.
+///
+/// Va en un hilo aparte: comprobar y abrir una carpeta de red lenta o caída puede tardar, y un comando síncrono
+/// congelaría la ventana mientras tanto.
 #[tauri::command]
-fn open_path(app: AppHandle, path: String) -> Result<(), String> {
-    let folder = openable_folder(&path)?;
-    app.opener().open_path(folder.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+async fn open_path(app: AppHandle, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = openable_folder(&path)?;
+        app.opener().open_path(folder.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
