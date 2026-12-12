@@ -4,6 +4,7 @@ import { ActionBar } from "./ActionBar";
 import { DestinationBar } from "./DestinationBar";
 import { api, onDrop, pickZips } from "./api";
 import { FilesPane } from "./FilesPane";
+import { spaceShortfall, useFreeSpace } from "./freeSpace";
 import { summarizeBatch } from "./batchSummary";
 import type { Batch } from "./hooks";
 import { useMedia } from "./hooks/use-media";
@@ -12,6 +13,7 @@ import { RunPanel } from "./RunPanel";
 import { exportReport } from "./report";
 import { ResultBanner } from "./ResultBanner";
 import { SettingsPane } from "./SettingsPane";
+import { SpaceWarningDialog } from "./SpaceWarningDialog";
 import { useShortcuts } from "./shortcuts";
 import { Steps } from "./Steps";
 import type { HistoryEntry, Profile, Settings } from "./types";
@@ -54,11 +56,16 @@ export function BatchView({ settings, updateSettings, profiles, profile, batch, 
   const running = batch.phase === "running";
   const destinationMissing = settings.destination.trim() === "";
   const canStart = batch.phase === "idle" && s.valid.length > 0 && !destinationMissing;
+  const free = useFreeSpace(settings.destination, batch.phase === "idle" && batch.rows.length > 0);
+  const shortfall = spaceShortfall(batch.rows, free);
+  const [confirmingSpace, setConfirmingSpace] = useState(false);
+  // Un lote que no cabe pide confirmación, también si se lanza con Ctrl+Enter.
+  const requestStart = () => (shortfall ? setConfirmingSpace(true) : batch.start());
 
   useErrorToast(batch.error, batch.dismissError);
   useShortcuts({
     "ctrl+o": async () => !running && batch.addPaths(await pickZips()),
-    "ctrl+enter": () => canStart && batch.start(),
+    "ctrl+enter": () => canStart && requestStart(),
   });
 
   const exportLast = async () => {
@@ -108,6 +115,7 @@ export function BatchView({ settings, updateSettings, profiles, profile, batch, 
         phase={batch.phase}
         rows={batch.rows}
         destinationMissing={destinationMissing}
+        shortfall={shortfall}
         missingPassword={s.missingPassword.length}
         completed={s.completed}
         total={batch.targets.length}
@@ -115,13 +123,14 @@ export function BatchView({ settings, updateSettings, profiles, profile, batch, 
         pending={s.pending.length}
         canRetry={s.pending.some((r) => batch.passwords[r.path])}
         canExport={lastEntry !== null}
-        onStart={() => batch.start()}
+        onStart={requestStart}
         onCancel={batch.cancel}
         onRetry={() => batch.start(s.pending.map((r) => r.path))}
         onExport={exportLast}
         onOpen={openBatch}
         onReset={batch.reset}
       />
+      <SpaceWarningDialog shortfall={shortfall} open={confirmingSpace} onOpenChange={setConfirmingSpace} onConfirm={() => batch.start()} />
     </>
   );
 }

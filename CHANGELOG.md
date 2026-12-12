@@ -5,7 +5,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 ## [Sin publicar]
 
 ### Añadido
-- Antes de extraer cada archivo se comprueba que quepa en el disco de destino. Si no cabe, ese archivo queda con el error «Espacio insuficiente» (con lo que hace falta y lo que hay libre), sin escribir nada, y el resto del lote sigue. Antes fallaba a mitad con el disco lleno y media carpeta escrita. Es una comprobación aproximada: usa el tamaño que declara el archivo y no cuenta el temporal de «Reemplazar».
+- Antes de extraer cada archivo se comprueba que quepa en el disco de destino. Si no cabe, ese archivo queda con el error «Espacio insuficiente» (con lo que hace falta y lo que hay libre), sin escribir nada, y el resto del lote sigue. Antes fallaba a mitad con el disco lleno y media carpeta escrita. Es una comprobación aproximada: usa el tamaño que declara el archivo y no cuenta el temporal de «Reemplazar». Si no se puede medir el espacio, se extrae sin comprobar.
+- Aviso de espacio en la pantalla de revisión: si el lote no cabe en el destino, la barra inferior lo dice con las cifras («hacen falta 59 MB y hay 977 KB libres») y, al extraer, pide confirmar. Si cabe, no muestra nada. Se vuelve a medir al cambiar el destino.
 
 ### Cambiado
 - Nuevo diseño de la barra lateral: secciones agrupadas en «Trabajo» y «Soporte», la sección actual se marca con una barra de color, los atajos (`Ctrl 1`…`Ctrl 4`) y los contadores se ven en cada botón, y el pie recuerda la paleta de comandos (`Ctrl K`).

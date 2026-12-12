@@ -1,5 +1,6 @@
 import { FolderOpen, Play, RotateCcw, Sheet, X } from "lucide-react";
-import { plural } from "./format";
+import { formatBytes, plural } from "./format";
+import type { Shortfall } from "./freeSpace";
 import type { Phase } from "./hooks";
 import type { PreviewRow } from "./types";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,7 @@ interface Props {
   phase: Phase;
   rows: PreviewRow[];
   destinationMissing: boolean;
+  shortfall: Shortfall | null;
   missingPassword: number;
   completed: number;
   total: number;
@@ -42,6 +44,13 @@ function Hint(p: Props) {
   if (p.phase === "finished") return <span className="text-muted-foreground">Revisa el resultado de cada archivo en la lista.</span>;
   if (p.rows.length === 0) return <span className="text-muted-foreground">Agrega archivos para empezar.</span>;
   if (p.destinationMissing) return <span className="font-medium">Elige una carpeta destino para continuar.</span>;
+  if (p.shortfall) {
+    return (
+      <span className="font-medium text-warning">
+        Puede faltar espacio en el destino: hacen falta {formatBytes(p.shortfall.needed)} y hay {formatBytes(p.shortfall.free)} libres.
+      </span>
+    );
+  }
   if (p.missingPassword > 0) {
     return (
       <span className="font-medium text-warning">
