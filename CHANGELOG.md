@@ -16,6 +16,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 - Con la barra lateral plegada, la etiqueta de «Soporte» podía tapar el último botón e impedir pulsarlo.
 
 ### Interno
+- «Abrir carpeta» usa `tauri-plugin-opener` en vez de lanzar el explorador a mano, con la misma guarda (solo carpetas absolutas y existentes, mismo mensaje) y sin dar permisos nuevos a la interfaz.
 - Una sola lista de secciones (`src/sections.ts`) alimenta la barra lateral, los atajos y la paleta de comandos, para que no se desalineen.
 - Pruebas de componente de la barra lateral (`jsdom` y Testing Library, como dependencias de desarrollo) y una que comprueba que la versión coincide en `package.json`, `tauri.conf.json` y `Cargo.toml`.
 
