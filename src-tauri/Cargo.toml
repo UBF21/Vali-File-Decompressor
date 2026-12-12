@@ -26,6 +26,9 @@ tauri-plugin-dialog = "2.9.0"
 unrar = "0.5.8"
 zip = { version = "9.9.0", features = ["aes-crypto"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
+
 [build-dependencies]
 tauri-build = { version = "2.8.0", features = [] }
 

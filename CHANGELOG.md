@@ -4,6 +4,9 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+### Añadido
+- Antes de extraer cada archivo se comprueba que quepa en el disco de destino. Si no cabe, ese archivo queda con el error «Espacio insuficiente» (con lo que hace falta y lo que hay libre), sin escribir nada, y el resto del lote sigue. Antes fallaba a mitad con el disco lleno y media carpeta escrita. Es una comprobación aproximada: usa el tamaño que declara el archivo y no cuenta el temporal de «Reemplazar».
+
 ### Cambiado
 - Nuevo diseño de la barra lateral: secciones agrupadas en «Trabajo» y «Soporte», la sección actual se marca con una barra de color, los atajos (`Ctrl 1`…`Ctrl 4`) y los contadores se ven en cada botón, y el pie recuerda la paleta de comandos (`Ctrl K`).
 - La versión que se muestra en la barra lateral ya es la real de la aplicación (antes decía «0.1» siempre).
