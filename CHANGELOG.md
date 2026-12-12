@@ -4,6 +4,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+## [0.2.0] - 2026-12-12
+
 ### Añadido
 - Antes de extraer cada archivo se comprueba que quepa en el disco de destino. Si no cabe, ese archivo queda con el error «Espacio insuficiente» (con lo que hace falta y lo que hay libre), sin escribir nada, y el resto del lote sigue. Antes fallaba a mitad con el disco lleno y media carpeta escrita. Es una comprobación aproximada: usa el tamaño que declara el archivo y no cuenta el temporal de «Reemplazar». Si no se puede medir el espacio, se extrae sin comprobar.
 - Aviso de espacio en la pantalla de revisión: si el lote no cabe en el destino, la barra inferior lo dice con las cifras («hacen falta 59 MB y hay 977 KB libres») y, al extraer, pide confirmar. Si cabe, no muestra nada. Se vuelve a medir al cambiar el destino.
@@ -72,6 +74,7 @@ Primera versión.
 - Las contraseñas con acentos o `ñ` no abrían los `.rar` (UnRAR espera la página de códigos de Windows, no UTF-8).
 - La carpeta de destino de un `.7z` o `.rar` mostraba la extensión en el nombre.
 
-[Sin publicar]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.1.1...dev
+[Sin publicar]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.2.0...dev
+[0.2.0]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/UBF21/Vali-File-Decompressor/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/UBF21/Vali-File-Decompressor/releases/tag/v0.1.0
