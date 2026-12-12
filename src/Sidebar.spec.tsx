@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_VERSION } from "./appVersion";
 import { AppSidebar, type View } from "./Sidebar";
-import { SidebarProvider } from "@/components/ui/sidebar";
+import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 beforeEach(() => {
@@ -37,6 +37,7 @@ function setup({ view = "batch", running = false, open = true, historyCount = 0,
   render(
     <TooltipProvider>
       <SidebarProvider open={open}>
+        <SidebarTrigger />
         <AppSidebar view={view} onNavigate={onNavigate} historyCount={historyCount} profileCount={profileCount} running={running} />
       </SidebarProvider>
     </TooltipProvider>,
@@ -123,5 +124,23 @@ describe("AppSidebar plegada", () => {
     const labels = document.querySelectorAll("[data-slot=sidebar-group-label]");
     expect(labels.length).toBe(2);
     for (const label of labels) expect(label.className).toContain("group-data-[collapsible=icon]:pointer-events-none");
+  });
+});
+
+describe("AppSidebar en ventana angosta", () => {
+  const anchoOriginal = window.innerWidth;
+  afterEach(() => {
+    window.innerWidth = anchoOriginal;
+  });
+
+  it("es un panel que se cierra al elegir una sección", async () => {
+    window.innerWidth = 500;
+    const { user, onNavigate } = setup();
+    expect(screen.queryByRole("navigation", { name: "Secciones" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /sidebar/i }));
+    expect(screen.getByRole("navigation", { name: "Secciones" })).toBeTruthy();
+    await user.click(button(/Historial/));
+    expect(onNavigate).toHaveBeenCalledWith("history");
+    expect(screen.queryByRole("navigation", { name: "Secciones" })).toBeNull();
   });
 });
