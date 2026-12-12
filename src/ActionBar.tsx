@@ -46,7 +46,7 @@ function Hint(p: Props) {
   if (p.destinationMissing) return <span className="font-medium">Elige una carpeta destino para continuar.</span>;
   if (p.shortfall) {
     return (
-      <span className="font-medium text-warning">
+      <span role="status" className="font-medium text-warning">
         Puede faltar espacio en el destino: hacen falta {formatBytes(p.shortfall.needed)} y hay {formatBytes(p.shortfall.free)} libres.
       </span>
     );

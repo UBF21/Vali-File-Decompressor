@@ -4,7 +4,7 @@ import { ActionBar } from "./ActionBar";
 import { DestinationBar } from "./DestinationBar";
 import { api, onDrop, pickZips } from "./api";
 import { FilesPane } from "./FilesPane";
-import { spaceShortfall, useFreeSpace } from "./freeSpace";
+import type { Shortfall } from "./freeSpace";
 import { summarizeBatch } from "./batchSummary";
 import type { Batch } from "./hooks";
 import { useMedia } from "./hooks/use-media";
@@ -13,7 +13,6 @@ import { RunPanel } from "./RunPanel";
 import { exportReport } from "./report";
 import { ResultBanner } from "./ResultBanner";
 import { SettingsPane } from "./SettingsPane";
-import { SpaceWarningDialog } from "./SpaceWarningDialog";
 import { useShortcuts } from "./shortcuts";
 import { Steps } from "./Steps";
 import type { HistoryEntry, Profile, Settings } from "./types";
@@ -27,6 +26,9 @@ interface Props {
   batch: Batch;
   lastEntry: HistoryEntry | null;
   editProfiles: () => void;
+  shortfall: Shortfall | null;
+  /** Inicia el lote pasando por la confirmación de espacio. */
+  requestStart: () => void;
 }
 
 function useDropTarget(addPaths: (p: string[]) => void) {
@@ -48,7 +50,7 @@ function useErrorToast(error: string | null, dismiss: () => void) {
   }, [error, dismiss]);
 }
 
-export function BatchView({ settings, updateSettings, profiles, profile, batch, lastEntry, editProfiles }: Props) {
+export function BatchView({ settings, updateSettings, profiles, profile, batch, lastEntry, editProfiles, shortfall, requestStart }: Props) {
   const over = useDropTarget(batch.addPaths);
   const narrow = useMedia("(max-width: 900px)");
   const [settingsOpen, setSettingsOpen] = useState(true);
@@ -56,11 +58,6 @@ export function BatchView({ settings, updateSettings, profiles, profile, batch, 
   const running = batch.phase === "running";
   const destinationMissing = settings.destination.trim() === "";
   const canStart = batch.phase === "idle" && s.valid.length > 0 && !destinationMissing;
-  const free = useFreeSpace(settings.destination, batch.phase === "idle" && batch.rows.length > 0);
-  const shortfall = spaceShortfall(batch.rows, free);
-  const [confirmingSpace, setConfirmingSpace] = useState(false);
-  // Un lote que no cabe pide confirmación, también si se lanza con Ctrl+Enter.
-  const requestStart = () => (shortfall ? setConfirmingSpace(true) : batch.start());
 
   useErrorToast(batch.error, batch.dismissError);
   useShortcuts({
@@ -130,7 +127,6 @@ export function BatchView({ settings, updateSettings, profiles, profile, batch, 
         onOpen={openBatch}
         onReset={batch.reset}
       />
-      <SpaceWarningDialog shortfall={shortfall} open={confirmingSpace} onOpenChange={setConfirmingSpace} onConfirm={() => batch.start()} />
     </>
   );
 }
