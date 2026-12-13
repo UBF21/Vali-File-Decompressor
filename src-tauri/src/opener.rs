@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 const MISSING: &str = "La carpeta ya no existe";
+const NOT_ABSOLUTE: &str = "La ruta de la carpeta no es válida: debe ser absoluta";
 const NOT_A_FOLDER: &str = "La ruta ya no es una carpeta";
 const NOT_LOCAL: &str = "Solo se pueden abrir carpetas del equipo, no rutas de red ni direcciones";
 const UNSUPPORTED: &str = "No se puede abrir esa carpeta desde la aplicación";
@@ -33,10 +34,12 @@ pub fn local_folder(path: &str) -> Result<PathBuf, String> {
         }
     }
     if !folder.is_absolute() {
-        return Err(MISSING.into());
+        return Err(NOT_ABSOLUTE.into());
     }
     ensure_dir(folder)?;
     let canonical = fs::canonicalize(folder).map_err(|e| access_error(&e))?;
+    // Otra vez ya canonizada: entre las dos llamadas la ruta pudo cambiar.
+    ensure_dir(&canonical)?;
     // Sin conversión con pérdida: un nombre que no es Unicode válido cambiaría de significado.
     let text = canonical.to_str().ok_or_else(|| UNSUPPORTED.to_string())?;
     if text.starts_with(r"\\?\UNC\") {
@@ -153,8 +156,9 @@ mod tests {
         let archivo = dir.path().join("a.txt");
         fs::write(&archivo, b"x").unwrap();
         assert_eq!(local_folder(&text(&archivo)).unwrap_err(), NOT_A_FOLDER, "un archivo no es una carpeta");
-        for malo in [text(&dir.path().join("no-existe")), "relativa/carpeta".into(), "-opcion".into(), String::new(), "   ".into()] {
-            assert_eq!(local_folder(&malo).unwrap_err(), MISSING, "{malo:?}");
+        assert_eq!(local_folder(&text(&dir.path().join("no-existe"))).unwrap_err(), MISSING);
+        for malo in ["relativa/carpeta", "-opcion", "", "   "] {
+            assert_eq!(local_folder(malo).unwrap_err(), NOT_ABSOLUTE, "{malo:?}");
         }
     }
 

@@ -204,7 +204,10 @@ async fn open_folder(app: AppHandle, path: String) -> Result<(), String> {
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| {
+        eprintln!("open_folder: la tarea no terminó: {e}");
+        format!("No se pudo abrir la carpeta: {e}")
+    })?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
