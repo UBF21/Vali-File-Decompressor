@@ -161,7 +161,7 @@ function ClearHistory({ onConfirm }: { onConfirm: () => void }) {
 }
 
 function Detail({ entry }: { entry: HistoryEntry }) {
-  const open = () => api.openPath(entry.batchRoot).catch((e) => toast.error(String(e)));
+  const open = () => api.openFolder(entry.batchRoot).catch((e) => toast.error(String(e)));
   const save = () =>
     exportReport(entry)
       .then((saved) => saved && toast.success("Reporte guardado"))

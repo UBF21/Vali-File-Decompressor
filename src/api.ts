@@ -27,7 +27,7 @@ export const api = {
     invoke<void>("start_extract", { request: { items, config, passwords } }),
   cancelExtract: () => invoke<void>("cancel_extract"),
   exportText: (path: string, content: string) => invoke<void>("export_text", { path, content }),
-  openPath: (path: string) => invoke<void>("open_path", { path }),
+  openFolder: (path: string) => invoke<void>("open_folder", { path }),
 };
 
 export const onProgress = (cb: (p: Progress) => void): Promise<UnlistenFn> =>

@@ -74,7 +74,7 @@ export function BatchView({ settings, updateSettings, profiles, profile, batch, 
     }
   };
   const openBatch = () => {
-    if (batch.finished) api.openPath(batch.finished.batchRoot).catch((e) => toast.error(String(e)));
+    if (batch.finished) api.openFolder(batch.finished.batchRoot).catch((e) => toast.error(String(e)));
   };
 
   return (

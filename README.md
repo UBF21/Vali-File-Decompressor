@@ -49,7 +49,7 @@ necesita que cada uno termine en su carpeta correcta, sin hacerlo a mano y sin p
 1. Abre la pestaña **[Releases](../../releases)** y descarga `Vali-File-Decompressor_<versión>_x64-setup.exe`.
 2. Comprueba la integridad con el archivo `SHA256SUMS.txt` de la misma versión:
    ```powershell
-   Get-FileHash .\Vali-File-Decompressor_0.1.1_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Vali-File-Decompressor_0.2.0_x64-setup.exe -Algorithm SHA256
    ```
 3. Ejecútalo. Se instala **solo para tu usuario**, sin permisos de administrador.
 

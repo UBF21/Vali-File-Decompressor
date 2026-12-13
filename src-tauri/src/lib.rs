@@ -4,6 +4,7 @@ pub mod formats;
 pub mod legacy;
 pub mod models;
 pub mod naming;
+pub mod opener;
 pub mod rar;
 pub mod sample;
 pub mod sevenz;
@@ -188,28 +189,25 @@ fn export_text(path: String, content: String) -> Result<(), String> {
     fs::write(path, format!("\u{FEFF}{content}")).map_err(|e| e.to_string())
 }
 
-/// La carpeta que se puede abrir: absoluta y existente. Una ruta relativa podría leerse como opción del programa que
-/// la abre, y un archivo lo ejecutaría el sistema, por eso solo se aceptan carpetas.
-fn openable_folder(path: &str) -> Result<&Path, String> {
-    let folder = Path::new(path);
-    if !folder.is_absolute() || !folder.is_dir() {
-        return Err("La carpeta ya no existe".into());
-    }
-    Ok(folder)
-}
-
-/// Abre una carpeta en el explorador del sistema. Solo carpetas: con un archivo, el sistema lo ejecutaría.
+/// Abre una carpeta del equipo en el explorador del sistema (la ruta se valida en `opener::local_folder`).
 ///
-/// Va en un hilo aparte: comprobar y abrir una carpeta de red lenta o caída puede tardar, y un comando síncrono
-/// congelaría la ventana mientras tanto.
+/// Va en un hilo aparte: comprobar y abrir una carpeta lenta puede tardar, y un comando síncrono congelaría la
+/// ventana mientras tanto.
 #[tauri::command]
-async fn open_path(app: AppHandle, path: String) -> Result<(), String> {
+async fn open_folder(app: AppHandle, path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let folder = openable_folder(&path)?;
-        app.opener().open_path(folder.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+        let folder = opener::local_folder(&path)?;
+        opener::launch_opener(opener::Action::Open, &folder, || {
+            // Última comprobación justo antes de abrir: reduce (no elimina) el margen en que la carpeta pudo cambiar.
+            opener::ensure_dir(&folder)?;
+            app.opener().open_path(folder.to_string_lossy(), None::<&str>).map_err(|e| format!("No se pudo abrir la carpeta: {e}"))
+        })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| {
+        eprintln!("open_folder: la tarea no terminó: {e}");
+        format!("No se pudo abrir la carpeta: {e}")
+    })?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -230,26 +228,8 @@ pub fn run() {
             start_extract,
             cancel_extract,
             export_text,
-            open_path,
+            open_folder,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| eprintln!("error al iniciar la aplicación: {e}"));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::openable_folder;
-
-    #[test]
-    fn solo_se_abren_carpetas_absolutas_y_existentes() {
-        let dir = tempfile::tempdir().unwrap();
-        let carpeta = dir.path().to_string_lossy().into_owned();
-        assert!(openable_folder(&carpeta).is_ok());
-
-        let archivo = dir.path().join("a.txt");
-        std::fs::write(&archivo, b"x").unwrap();
-        for malo in [archivo.to_string_lossy().into_owned(), dir.path().join("no-existe").to_string_lossy().into_owned(), "relativa/carpeta".into(), "-opcion".into(), String::new()] {
-            assert_eq!(openable_folder(&malo).unwrap_err(), "La carpeta ya no existe", "{malo:?}");
-        }
-    }
 }
