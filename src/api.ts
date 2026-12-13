@@ -21,12 +21,13 @@ export const api = {
   expandPaths: (paths: string[]) => invoke<string[]>("expand_paths", { paths }),
   previewZips: (items: string[], config: JobConfig) =>
     invoke<PreviewRow[]>("preview_zips", { items, config }),
+  freeSpace: (path: string) => invoke<number | null>("free_space", { path }),
   createSampleZips: () => invoke<SampleSet>("create_sample_zips"),
   startExtract: (items: string[], config: JobConfig, passwords: Record<string, string>) =>
     invoke<void>("start_extract", { request: { items, config, passwords } }),
   cancelExtract: () => invoke<void>("cancel_extract"),
   exportText: (path: string, content: string) => invoke<void>("export_text", { path, content }),
-  openPath: (path: string) => invoke<void>("open_path", { path }),
+  openFolder: (path: string) => invoke<void>("open_folder", { path }),
 };
 
 export const onProgress = (cb: (p: Progress) => void): Promise<UnlistenFn> =>

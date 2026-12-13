@@ -1,6 +1,6 @@
 //! Pruebas de extremo a extremo del motor: zips reales en disco, el mismo flujo de lote que usa la app
 //! (`batch::run_batch`) y verificación del resultado en el sistema de archivos.
-use descompresor_zip_lib::batch::{expand_paths, run_batch};
+use descompresor_zip_lib::batch::{expand_paths, run_batch, run_batch_with};
 use descompresor_zip_lib::extract::inspect;
 use descompresor_zip_lib::models::{Conflict, ExtractRequest, Finished, JobConfig, Layout, Progress, Rule};
 use std::collections::HashMap;
@@ -783,4 +783,65 @@ fn sample_zips_run_end_to_end_and_only_one_needs_a_password() {
     let (second, _) = run(&request(&refs, env.cfg(), &[(encrypted.as_path(), set.password.as_str())]));
     assert!(second.results.iter().all(|r| r.status == "done"), "con la contraseña todo se extrae");
     assert_eq!(second.results.iter().map(|r| r.files).sum::<u64>(), 5 + 4 + 3);
+}
+
+// ───────────── Espacio libre en disco ─────────────
+
+/// Corre el lote con un espacio libre simulado por zip: el cierre recibe la carpeta de destino y devuelve lo libre.
+fn run_with_free(req: &ExtractRequest, free: impl Fn(&Path) -> Option<u64>) -> Finished {
+    let cancel = AtomicBool::new(false);
+    run_batch_with(req, &cancel, &mut |_| {}, &free)
+}
+
+#[test]
+fn a_zip_that_does_not_fit_fails_before_writing_anything_and_the_next_one_still_runs() {
+    let env = Env::new();
+    let grande = env.zip("grande.zip", &[("a.bin", &[7u8; 5000])]);
+    let chico = env.zip("chico.zip", &[("b.txt", b"hola")]);
+    let req = request(&[&grande, &chico], env.cfg(), &[]);
+
+    // Caben 100 bytes: el grande (5000) no entra, el chico (4) sí.
+    let f = run_with_free(&req, |_| Some(100));
+
+    assert_eq!(status_of(&f, &grande), "error");
+    let aviso = f.results.iter().find(|r| r.path == s(&grande)).and_then(|r| r.message.clone()).expect("aviso");
+    assert!(aviso.contains("Espacio insuficiente"), "{aviso}");
+    assert!(!env.dest.join("grande").exists(), "no se creó ni la carpeta del que no cabe");
+    assert_eq!(status_of(&f, &chico), "done");
+    assert_eq!(read(&env.dest.join("chico").join("b.txt")), b"hola");
+}
+
+#[test]
+fn a_zip_that_fits_exactly_is_extracted() {
+    let env = Env::new();
+    let z = env.zip("justo.zip", &[("a.bin", &[1u8; 300])]);
+    let f = run_with_free(&request(&[&z], env.cfg(), &[]), |_| Some(300));
+    assert_eq!(status_of(&f, &z), "done");
+}
+
+#[test]
+fn when_the_free_space_is_unknown_the_zip_is_extracted_anyway() {
+    let env = Env::new();
+    let z = env.zip("a.zip", &[("a.txt", b"x")]);
+    let f = run_with_free(&request(&[&z], env.cfg(), &[]), |_| None);
+    assert_eq!(status_of(&f, &z), "done");
+}
+
+#[test]
+fn a_damaged_zip_reports_its_own_error_not_a_space_one() {
+    let env = Env::new();
+    let roto = env.src.join("roto.zip");
+    fs::write(&roto, b"no soy un zip").expect("escribir");
+    let f = run_with_free(&request(&[&roto], env.cfg(), &[]), |_| Some(0));
+    let msg = f.results[0].message.clone().unwrap_or_default();
+    assert_eq!(f.results[0].status, "error");
+    assert!(!msg.contains("Espacio insuficiente"), "{msg}");
+}
+
+#[test]
+fn the_real_measurement_lets_a_normal_batch_through() {
+    let env = Env::new();
+    let z = env.zip("a.zip", &[("a.txt", b"hola")]);
+    let (f, _) = run(&request(&[&z], env.cfg(), &[]));
+    assert_eq!(status_of(&f, &z), "done");
 }

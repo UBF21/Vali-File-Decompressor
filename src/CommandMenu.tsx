@@ -1,4 +1,4 @@
-import { BookOpen, FilePlus2, FolderInput, FolderPlus, History, Moon, Play, PlayCircle, RotateCcw, Sparkles, Sun, Tags } from "lucide-react";
+import { FilePlus2, FolderPlus, Moon, Play, PlayCircle, RotateCcw, Sparkles, Sun, Tags } from "lucide-react";
 import { useTheme } from "next-themes";
 import {
   CommandDialog,
@@ -10,7 +10,7 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from "@/components/ui/command";
-import type { View } from "./Sidebar";
+import { SECTIONS, shortcutOf, type View } from "./sections";
 import type { Profile } from "./types";
 
 interface Props {
@@ -59,18 +59,11 @@ export function CommandMenu(p: Props) {
         </CommandGroup>
         <CommandSeparator />
         <CommandGroup heading="Ir a">
-          <CommandItem onSelect={run(() => p.onNavigate("batch"))}>
-            <FolderInput /> Nuevo lote <CommandShortcut>Ctrl 1</CommandShortcut>
-          </CommandItem>
-          <CommandItem onSelect={run(() => p.onNavigate("history"))}>
-            <History /> Historial <CommandShortcut>Ctrl 2</CommandShortcut>
-          </CommandItem>
-          <CommandItem onSelect={run(() => p.onNavigate("profiles"))}>
-            <Tags /> Perfiles de etiquetado <CommandShortcut>Ctrl 3</CommandShortcut>
-          </CommandItem>
-          <CommandItem onSelect={run(() => p.onNavigate("docs"))}>
-            <BookOpen /> Ayuda y documentación <CommandShortcut>Ctrl 4</CommandShortcut>
-          </CommandItem>
+          {SECTIONS.map(({ id, title, icon: Icon }) => (
+            <CommandItem key={id} onSelect={run(() => p.onNavigate(id))}>
+              <Icon /> {title} <CommandShortcut>{shortcutOf(id)}</CommandShortcut>
+            </CommandItem>
+          ))}
         </CommandGroup>
         <CommandSeparator />
         <CommandGroup heading="Aprender">

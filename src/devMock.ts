@@ -184,6 +184,11 @@ export async function installMock() {
           return (a.paths as string[]).flatMap((p) => (/\.zip$/i.test(p) ? [p] : DEMO_ZIPS.map((z) => `${p}\\${z.name}`)));
         case "preview_zips":
           return previewRows(a.items as string[], a.config as JobConfig);
+        case "free_space": {
+          // `?libre=<bytes>` simula un destino con poco espacio para ver el aviso en el navegador.
+          const simulated = Number(new URLSearchParams(location.search).get("libre"));
+          return Number.isFinite(simulated) && simulated > 0 ? simulated : 500 * 1024 ** 3;
+        }
         case "validate_pattern":
           return null;
         case "test_label": {
