@@ -199,10 +199,8 @@ async fn open_folder(app: AppHandle, path: String) -> Result<(), String> {
         let folder = opener::local_folder(&path)?;
         opener::launch_opener(opener::Action::Open, &folder, || {
             // Última comprobación justo antes de abrir: reduce (no elimina) el margen en que la carpeta pudo cambiar.
-            if !folder.is_dir() {
-                return Err("La carpeta ya no existe".into());
-            }
-            app.opener().open_path(folder.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+            opener::ensure_dir(&folder)?;
+            app.opener().open_path(folder.to_string_lossy(), None::<&str>).map_err(|e| format!("No se pudo abrir la carpeta: {e}"))
         })
     })
     .await

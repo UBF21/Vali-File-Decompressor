@@ -15,6 +15,9 @@ const UNSUPPORTED: &str = "No se puede abrir esa carpeta desde la aplicación";
 /// Se rechazan las rutas de red (`\\servidor\…`, `//…`) y las direcciones (`algo://…`): el sistema las resolvería
 /// contactando con otro equipo o abriendo otro programa. Un archivo tampoco vale, porque el sistema lo ejecutaría.
 /// La ruta se canoniza (resuelve `..` y enlaces) y se le quita el prefijo `\\?\` que añade Windows.
+///
+/// Límite: una unidad de red asignada (`Z:\`) pasa la comprobación textual y solo se detecta al canonizar, así que
+/// antes se consulta la red una vez; por eso el comando corre en un hilo aparte.
 pub fn local_folder(path: &str) -> Result<PathBuf, String> {
     let path = path.trim();
     if path.starts_with(r"\\") || path.starts_with("//") || path.contains("://") {
@@ -31,11 +34,7 @@ pub fn local_folder(path: &str) -> Result<PathBuf, String> {
     if !folder.is_absolute() {
         return Err(MISSING.into());
     }
-    match fs::metadata(folder) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Err(MISSING.into()),
-        Err(e) => return Err(access_error(&e)),
-    }
+    ensure_dir(folder)?;
     let canonical = fs::canonicalize(folder).map_err(|e| access_error(&e))?;
     // Sin conversión con pérdida: un nombre que no es Unicode válido cambiaría de significado.
     let text = canonical.to_str().ok_or_else(|| UNSUPPORTED.to_string())?;
@@ -47,6 +46,15 @@ pub fn local_folder(path: &str) -> Result<PathBuf, String> {
         Some(rest) if is_drive_path(rest) => Ok(PathBuf::from(rest)),
         Some(_) => Err(UNSUPPORTED.into()),
         None => Ok(canonical),
+    }
+}
+
+/// Comprueba que la ruta es una carpeta. También se usa justo antes de abrir, para reducir el margen en que pudo cambiar.
+pub fn ensure_dir(folder: &Path) -> Result<(), String> {
+    match fs::metadata(folder) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(MISSING.into()),
+        Err(e) => Err(access_error(&e)),
     }
 }
 
@@ -87,8 +95,8 @@ pub fn launch_opener(_action: Action, path: &Path, real: impl FnOnce() -> Result
     if let Some(log) = std::env::var_os("VALI_FILE_DECOMPRESSOR_OPENER_LOG").filter(|v| !v.is_empty()) {
         use std::io::Write;
         eprintln!("VALI_FILE_DECOMPRESSOR_OPENER_LOG activo: no se abre nada, solo se anota en {log:?}");
-        let mut file = fs::OpenOptions::new().create(true).append(true).open(log).map_err(|e| e.to_string())?;
-        return writeln!(file, "{}\t{}", _action.name(), path.display()).map_err(|e| e.to_string());
+        let mut file = fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| format!("no se pudo abrir el registro {log:?}: {e}"))?;
+        return writeln!(file, "{}	{}", _action.name(), path.display()).map_err(|e| format!("no se pudo escribir en el registro {log:?}: {e}"));
     }
     #[cfg(not(debug_assertions))]
     let _ = path;
