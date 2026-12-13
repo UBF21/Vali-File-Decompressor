@@ -4,10 +4,11 @@
 //! de la ventana se valida aquí antes de pasarla al sistema, y un script comprometido no puede abrir lo que quiera.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 const MISSING: &str = "La carpeta ya no existe";
 const NOT_LOCAL: &str = "Solo se pueden abrir carpetas del equipo, no rutas de red ni direcciones";
+const UNSUPPORTED: &str = "No se puede abrir esa carpeta desde la aplicación";
 
 /// La carpeta que se puede abrir, ya canónica: una ruta absoluta, local y existente.
 ///
@@ -20,24 +21,57 @@ pub fn local_folder(path: &str) -> Result<PathBuf, String> {
         return Err(NOT_LOCAL.into());
     }
     let folder = Path::new(path);
-    if !folder.is_absolute() || !folder.is_dir() {
+    // Estructural y antes de tocar el disco: Windows toma `/` y `\` por separadores equivalentes, así que `/\srv\x`
+    // también es una ruta de red, y comprobarla con `is_dir` ya contactaría con el servidor.
+    if let Some(Component::Prefix(prefix)) = folder.components().next() {
+        if !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) {
+            return Err(NOT_LOCAL.into());
+        }
+    }
+    if !folder.is_absolute() {
         return Err(MISSING.into());
     }
-    let canonical = fs::canonicalize(folder).map_err(|_| MISSING.to_string())?;
-    let text = canonical.to_string_lossy();
+    match fs::metadata(folder) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(MISSING.into()),
+        Err(e) => return Err(access_error(&e)),
+    }
+    let canonical = fs::canonicalize(folder).map_err(|e| access_error(&e))?;
+    // Sin conversión con pérdida: un nombre que no es Unicode válido cambiaría de significado.
+    let text = canonical.to_str().ok_or_else(|| UNSUPPORTED.to_string())?;
     if text.starts_with(r"\\?\UNC\") {
         return Err(NOT_LOCAL.into());
     }
-    Ok(PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text)))
+    match text.strip_prefix(r"\\?\") {
+        // Solo se quita el prefijo si queda `X:\…`; otras formas (`Volume{…}`, `GLOBALROOT`) no son rutas normales.
+        Some(rest) if is_drive_path(rest) => Ok(PathBuf::from(rest)),
+        Some(_) => Err(UNSUPPORTED.into()),
+        None => Ok(canonical),
+    }
+}
+
+/// Que no exista es «ya no existe»; cualquier otra causa (permisos, disco caído…) se dice tal cual.
+fn access_error(e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        MISSING.into()
+    } else {
+        format!("No se pudo acceder a la carpeta: {e}")
+    }
+}
+
+fn is_drive_path(path: &str) -> bool {
+    let b = path.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
 }
 
 /// Lo que se le pide al sistema.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Action {
     Open,
 }
 
 impl Action {
+    #[cfg(debug_assertions)]
     fn name(self) -> &'static str {
         match self {
             Action::Open => "open",
@@ -48,14 +82,16 @@ impl Action {
 /// Ejecuta `real` para abrir la ruta. En las compilaciones de depuración, si existe la variable
 /// `VALI_FILE_DECOMPRESSOR_OPENER_LOG`, solo anota `acción<TAB>ruta` en ese archivo y no abre nada: así las pruebas
 /// comprueban qué se habría abierto sin lanzar el explorador. En release esa rama no existe.
-pub fn launch_opener(action: Action, path: &Path, real: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+pub fn launch_opener(_action: Action, path: &Path, real: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     #[cfg(debug_assertions)]
-    if let Some(log) = std::env::var_os("VALI_FILE_DECOMPRESSOR_OPENER_LOG") {
+    if let Some(log) = std::env::var_os("VALI_FILE_DECOMPRESSOR_OPENER_LOG").filter(|v| !v.is_empty()) {
         use std::io::Write;
+        eprintln!("VALI_FILE_DECOMPRESSOR_OPENER_LOG activo: no se abre nada, solo se anota en {log:?}");
         let mut file = fs::OpenOptions::new().create(true).append(true).open(log).map_err(|e| e.to_string())?;
-        return writeln!(file, "{}\t{}", action.name(), path.display()).map_err(|e| e.to_string());
+        return writeln!(file, "{}\t{}", _action.name(), path.display()).map_err(|e| e.to_string());
     }
-    let _ = action;
+    #[cfg(not(debug_assertions))]
+    let _ = path;
     real()
 }
 
@@ -90,6 +126,9 @@ mod tests {
             r"\\servidor\recurso",
             r"\\?\UNC\servidor\recurso",
             r"\\?\C:\Windows",
+            r"\\.\C:\",
+            r"/\srv\x",
+            r"\/srv\x",
             "//servidor/recurso",
             "https://ejemplo.com",
             "file:///C:/Windows",
@@ -106,6 +145,14 @@ mod tests {
         fs::write(&archivo, b"x").unwrap();
         for malo in [text(&archivo), text(&dir.path().join("no-existe")), "relativa/carpeta".into(), "-opcion".into(), String::new(), "   ".into()] {
             assert_eq!(local_folder(&malo).unwrap_err(), MISSING, "{malo:?}");
+        }
+    }
+
+    #[test]
+    fn solo_se_quita_el_prefijo_verbatim_de_las_rutas_con_unidad() {
+        assert!(is_drive_path(r"C:\Users"));
+        for no in [r"Volume{1234}\x", r"GLOBALROOT\Device", r"C:", "", r"\\srv\x"] {
+            assert!(!is_drive_path(no), "{no:?}");
         }
     }
 }

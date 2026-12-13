@@ -1,6 +1,8 @@
 //! Abrir carpetas sin lanzar el explorador: con `VALI_FILE_DECOMPRESSOR_OPENER_LOG` el lanzador solo anota qué abriría.
 //! Va en su propio archivo (su propio proceso) porque la variable de entorno es global.
 
+#![cfg(debug_assertions)] // el registro solo existe en depuración
+
 use descompresor_zip_lib::opener::{launch_opener, local_folder, Action};
 use std::fs;
 
