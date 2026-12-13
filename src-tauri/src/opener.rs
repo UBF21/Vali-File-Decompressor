@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 const MISSING: &str = "La carpeta ya no existe";
+const NOT_A_FOLDER: &str = "La ruta ya no es una carpeta";
 const NOT_LOCAL: &str = "Solo se pueden abrir carpetas del equipo, no rutas de red ni direcciones";
 const UNSUPPORTED: &str = "No se puede abrir esa carpeta desde la aplicación";
 
@@ -17,7 +18,7 @@ const UNSUPPORTED: &str = "No se puede abrir esa carpeta desde la aplicación";
 /// La ruta se canoniza (resuelve `..` y enlaces) y se le quita el prefijo `\\?\` que añade Windows.
 ///
 /// Límite: una unidad de red asignada (`Z:\`) pasa la comprobación textual y solo se detecta al canonizar, así que
-/// antes se consulta la red una vez; por eso el comando corre en un hilo aparte.
+/// antes se consulta la red; por eso el comando corre en un hilo aparte. Si esa unidad no responde, el hilo espera.
 pub fn local_folder(path: &str) -> Result<PathBuf, String> {
     let path = path.trim();
     if path.starts_with(r"\\") || path.starts_with("//") || path.contains("://") {
@@ -53,7 +54,7 @@ pub fn local_folder(path: &str) -> Result<PathBuf, String> {
 pub fn ensure_dir(folder: &Path) -> Result<(), String> {
     match fs::metadata(folder) {
         Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(MISSING.into()),
+        Ok(_) => Err(NOT_A_FOLDER.into()),
         Err(e) => Err(access_error(&e)),
     }
 }
@@ -96,7 +97,7 @@ pub fn launch_opener(_action: Action, path: &Path, real: impl FnOnce() -> Result
         use std::io::Write;
         eprintln!("VALI_FILE_DECOMPRESSOR_OPENER_LOG activo: no se abre nada, solo se anota en {log:?}");
         let mut file = fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| format!("no se pudo abrir el registro {log:?}: {e}"))?;
-        return writeln!(file, "{}	{}", _action.name(), path.display()).map_err(|e| format!("no se pudo escribir en el registro {log:?}: {e}"));
+        return writeln!(file, "{}\t{}", _action.name(), path.display()).map_err(|e| format!("no se pudo escribir en el registro {log:?}: {e}"));
     }
     #[cfg(not(debug_assertions))]
     let _ = path;
@@ -151,9 +152,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let archivo = dir.path().join("a.txt");
         fs::write(&archivo, b"x").unwrap();
-        for malo in [text(&archivo), text(&dir.path().join("no-existe")), "relativa/carpeta".into(), "-opcion".into(), String::new(), "   ".into()] {
+        assert_eq!(local_folder(&text(&archivo)).unwrap_err(), NOT_A_FOLDER, "un archivo no es una carpeta");
+        for malo in [text(&dir.path().join("no-existe")), "relativa/carpeta".into(), "-opcion".into(), String::new(), "   ".into()] {
             assert_eq!(local_folder(&malo).unwrap_err(), MISSING, "{malo:?}");
         }
+    }
+
+    #[test]
+    fn ensure_dir_distingue_carpeta_archivo_y_ausente() {
+        let dir = tempfile::tempdir().unwrap();
+        let archivo = dir.path().join("a.txt");
+        fs::write(&archivo, b"x").unwrap();
+        assert!(ensure_dir(dir.path()).is_ok());
+        assert_eq!(ensure_dir(&archivo).unwrap_err(), NOT_A_FOLDER);
+        assert_eq!(ensure_dir(&dir.path().join("no-existe")).unwrap_err(), MISSING);
     }
 
     #[test]
